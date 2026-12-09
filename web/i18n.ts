@@ -1,10 +1,11 @@
 import { en, type Translations } from "./locales/en"
+import { vi } from "./locales/vi"
 import { zhCN } from "./locales/zh-CN"
 import { ptBR } from "./locales/pt-BR"
 import { frFr } from "./locales/fr-FR"
 import { koKR } from "./locales/ko-KR"
 
-export type Language = "en" | "zh-CN" | "pt-BR" | "fr-FR" | "ko-KR"
+export type Language = "vi" | "en" | "zh-CN" | "pt-BR" | "fr-FR" | "ko-KR"
 
 // Translations is defined in locales/en.ts (the canonical locale).
 // Adding a new locale requires: (1) create web/locales/<code>.ts implementing
@@ -12,6 +13,7 @@ export type Language = "en" | "zh-CN" | "pt-BR" | "fr-FR" | "ko-KR"
 export type { Translations }
 
 const locales: Record<Language, Translations> = {
+    "vi": vi,
     "en": en,
     "zh-CN": zhCN,
     "pt-BR": ptBR,
@@ -24,16 +26,22 @@ export function getTranslations(language: Language): Translations {
 }
 
 export function normalizeLanguage(language: unknown): Language {
+    if (language === "en" || language === "en-US" || language === "en_US") {
+        return "en"
+    }
     if (language === "zh" || language === "zh-CN" || language === "zh_CN") {
         return "zh-CN"
     }
     if (language === "pt" || language === "pt-BR" || language === "pt_BR") {
         return "pt-BR"
     }
+    if (language === "fr" || language === "fr-FR" || language === "fr_FR") {
+        return "fr-FR"
+    }
     if (language === "ko" || language === "ko-KR" || language === "ko_KR") {
         return "ko-KR"
     }
-    return "en"
+    return "vi"
 }
 
 function getStoredSettings(): Record<string, unknown> | null {
@@ -76,6 +84,7 @@ export function adoptRoleDefaultLanguage(roleDefaultSettings: { language?: unkno
 
 export function getLanguageOptions(): Array<{ value: Language, name: string }> {
     return [
+        { value: "vi", name: "Tiếng Việt" },
         { value: "en", name: "English" },
         { value: "zh-CN", name: "中文" },
         { value: "pt-BR", name: "Português (Brasil)" },

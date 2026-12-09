@@ -91,6 +91,11 @@ export class VideoDecoderPipe implements DataVideoRenderer {
     private height = 0
     private fps = 0
 
+    private static readonly MAX_RECOVERY_ATTEMPTS = 5
+    private recoveryAttempts = 0
+    private forceRequestIdr = false
+    private closed = false
+
     private errored = false
     private config: VideoDecoderConfig | null = null
     private translator: CodecStreamTranslator | null = null
@@ -102,22 +107,47 @@ export class VideoDecoderPipe implements DataVideoRenderer {
 
         this.base = base
 
-        this.decoder = new VideoDecoder({
-            error: this.onError.bind(this),
-            output: this.onOutput.bind(this)
-        })
+        this.decoder = this.createDecoder()
 
         addPipePassthrough(this)
     }
 
-    private onError(error: any) {
-        this.errored = true
+    private createDecoder(): VideoDecoder {
+        return new VideoDecoder({
+            error: this.onError.bind(this),
+            output: this.onOutput.bind(this)
+        })
+    }
 
-        this.logger?.debug(`VideoDecoder has an error ${"toString" in error ? error.toString() : `${error}`}`, { type: "fatal" })
+    private onError(error: any) {
         console.error(error)
+        if (this.closed) {
+            return
+        }
+
+        if (this.decoderSetupFinished && this.recoveryAttempts < VideoDecoderPipe.MAX_RECOVERY_ATTEMPTS) {
+            this.recoveryAttempts += 1
+            this.logger?.debug(`VideoDecoder error (${this.recoveryAttempts}/${VideoDecoderPipe.MAX_RECOVERY_ATTEMPTS}), resetting decoder`)
+            try {
+                if (this.decoder.state !== "closed") {
+                    this.decoder.close()
+                }
+            } catch {
+                // ignore close errors during recovery
+            }
+            this.decoder = this.createDecoder()
+            this.forceRequestIdr = true
+            this.requestedIdr = false
+            this.reset()
+            return
+        }
+
+        this.errored = true
+        this.logger?.debug(`VideoDecoder has an error ${"toString" in error ? error.toString() : `${error}`}`, { type: "fatal" })
     }
 
     private onOutput(frame: VideoFrame) {
+        this.recoveryAttempts = 0
         this.base.submitFrame(frame)
     }
 
@@ -206,8 +236,8 @@ export class VideoDecoderPipe implements DataVideoRenderer {
 
     private bufferedUnits: Array<VideoDecodeUnit> = []
     submitDecodeUnit(unit: VideoDecodeUnit): void {
-        if (this.errored) {
-            console.debug("Cannot submit video decode unit because the stream errored")
+        if (this.closed || this.errored) {
+            console.debug("Cannot submit video decode unit because the stream errored or closed")
             return
         }
         if (!this.decoderSetupFinished) {
@@ -249,6 +279,10 @@ export class VideoDecoderPipe implements DataVideoRenderer {
                 this.requestedIdr = false
             }
 
+            if (this.decoder.state !== "configured") {
+                return
+            }
+
             const encodedChunk = new EncodedVideoChunk({
                 type: unit.type,
                 timestamp: unit.timestampMicroseconds,
@@ -257,6 +291,9 @@ export class VideoDecoderPipe implements DataVideoRenderer {
             })
             this.decoder.decode(encodedChunk)
         } else {
+            if (this.decoder.state !== "configured") {
+                return
+            }
             if (unit.type != "key" && this.needsKeyFrame) {
                 return
             }
@@ -276,7 +313,9 @@ export class VideoDecoderPipe implements DataVideoRenderer {
 
     private reset() {
         if (!this.translator) {
-            this.decoder.reset()
+            if (this.decoder.state !== "closed") {
+                this.decoder.reset()
+            }
             this.needsKeyFrame = true
 
             if (this.config) {
@@ -284,13 +323,17 @@ export class VideoDecoderPipe implements DataVideoRenderer {
             } else {
                 this.logger?.debug("Failed to configure VideoDecoder because of missing config", { type: "fatal" })
             }
-        } else if (this.config) {
-            this.translator.setBaseConfig(this.config)
+        } else {
+            this.translator.reset()
+            if (this.config) {
+                this.translator.setBaseConfig(this.config)
+            }
         }
     }
 
     pollRequestIdr(): boolean {
-        let requestIdr = false
+        let requestIdr = this.forceRequestIdr
+        this.forceRequestIdr = false
 
         const estimatedQueueDelayMs = this.decoder.decodeQueueSize * 1000 / this.fps
         if (estimatedQueueDelayMs > 200 && this.decoder.decodeQueueSize > 2) {
@@ -318,7 +361,14 @@ export class VideoDecoderPipe implements DataVideoRenderer {
     }
 
     cleanup() {
-        this.decoder.close()
+        this.closed = true
+        if (this.decoder.state !== "closed") {
+            try {
+                this.decoder.close()
+            } catch {
+                // ignore if already closing/closed
+            }
+        }
 
         if ("cleanup" in this.base && typeof this.base.cleanup == "function") {
             return this.base.cleanup(arguments)

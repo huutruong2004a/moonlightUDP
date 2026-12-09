@@ -91,6 +91,15 @@ pub struct CliConfig {
     /// Overwrites `webrtc.include_loopback_candidates`.
     #[arg(long, env = "WEBRTC_INCLUDE_LOOPBACK_CANDIDATES")]
     pub webrtc_include_loopback_candidates: Option<bool>,
+    /// Binds a standalone WebTransport (HTTP/3 QUIC) server on this UDP address:port.
+    #[arg(long, env = "WEBTRANSPORT_BIND_ADDRESS")]
+    pub webtransport_bind_address: Option<SocketAddr>,
+    /// Public UDP port advertised to browsers for WebTransport (defaults to bind_address port).
+    #[arg(long, env = "WEBTRANSPORT_PUBLIC_PORT")]
+    pub webtransport_public_port: Option<u16>,
+    /// Public hostname advertised to browsers for WebTransport (defaults to window.location.hostname).
+    #[arg(long, env = "WEBTRANSPORT_PUBLIC_HOST")]
+    pub webtransport_public_host: Option<String>,
     /// Overwrites `web_server.bind_address`.
     #[arg(long, env = "BIND_ADDRESS")]
     pub bind_address: Option<SocketAddr>,
@@ -141,6 +150,15 @@ impl CliConfig {
         }
         if let Some(webrtc_include_loopback_candidates) = self.webrtc_include_loopback_candidates {
             config.webrtc.include_loopback_candidates = webrtc_include_loopback_candidates;
+        }
+        if let Some(bind_addr) = self.webtransport_bind_address {
+            config.webtransport.bind_address = Some(bind_addr);
+        }
+        if let Some(public_port) = self.webtransport_public_port {
+            config.webtransport.public_port = Some(public_port);
+        }
+        if let Some(public_host) = self.webtransport_public_host {
+            config.webtransport.public_host = Some(public_host);
         }
         if let Some(bind_address) = self.bind_address {
             config.web_server.bind_address = bind_address;

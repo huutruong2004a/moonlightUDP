@@ -137,6 +137,7 @@ export abstract class CodecStreamTranslator {
     protected abstract startProcessChunk(unit: VideoDecodeUnit): { shouldProcess: boolean };
     protected abstract onChunkUnit(slice: Uint8Array): { include: boolean };
     protected abstract endChunk(): { reconfigure: boolean };
+    reset(): void {}
 
     protected checkFrameBufferSize(currentSize: number, requiredExtra: number) {
         if (currentSize + requiredExtra > this.currentFrame.length) {
@@ -223,6 +224,12 @@ export class H264StreamVideoTranslator extends CodecStreamTranslator {
     private hasDescription = false
     private pps: Uint8Array | null = null
     private sps: Uint8Array | null = null
+
+    override reset(): void {
+        this.hasDescription = false
+        this.pps = null
+        this.sps = null
+    }
 
     protected startProcessChunk(unit: VideoDecodeUnit): { shouldProcess: boolean } {
         return {
@@ -372,6 +379,13 @@ export class H265StreamVideoTranslator extends CodecStreamTranslator {
     private vps: Uint8Array | null = null
     private sps: Uint8Array | null = null
     private pps: Uint8Array | null = null
+
+    override reset(): void {
+        this.hasDescription = false
+        this.vps = null
+        this.sps = null
+        this.pps = null
+    }
 
     protected startProcessChunk(unit: VideoDecodeUnit): { shouldProcess: boolean } {
         return {

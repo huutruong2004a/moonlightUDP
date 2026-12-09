@@ -18,6 +18,7 @@ use crate::api::{
     settings::{get_default_settings, get_permissions},
     stream::{
         web_socket::web_socket_stream,
+        web_transport::web_transport_ticket,
         webrtc::{
             webrtc_delete, webrtc_get, webrtc_middleware, webrtc_options, webrtc_patch, webrtc_post,
         },
@@ -96,6 +97,7 @@ pub fn api_service() -> impl HttpServiceFactory {
         .service(services![
             // -- Web Socket Stream
             web_socket_stream,
+            web_transport_ticket,
         ])
         .service(
             // -- WebRTC Stream

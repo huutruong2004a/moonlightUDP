@@ -82,6 +82,7 @@ export const ptBR: Translations = {
         language: "Idioma",
         dataTransport: "Transporte de Dados",
         auto: "Automático",
+        webTransport: "WebTransport QUIC (Latência Ultra Baixa)",
         webSocket: "WebSocket",
         enterFullscreenOnStreamStart: "Entrar em Tela Cheia na Primeira Interação com o Stream",
         saveRoleDefaults: "Salvar como Padrão do Perfil",

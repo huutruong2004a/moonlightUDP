@@ -14,6 +14,7 @@ use rtc::{
     media_stream::MediaStreamTrack,
     peer_connection::configuration::media_engine::{MIME_TYPE_AV1, MIME_TYPE_H264, MIME_TYPE_HEVC},
     rtcp::payload_feedbacks::{
+        full_intra_request::FullIntraRequest,
         picture_loss_indication::PictureLossIndication,
         receiver_estimated_maximum_bitrate::ReceiverEstimatedMaximumBitrate,
     },
@@ -33,7 +34,11 @@ use rtc::{
 };
 use tokio::{
     select, spawn,
-    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    sync::{
+        Notify,
+        mpsc::{self, UnboundedReceiver, unbounded_channel},
+        watch,
+    },
 };
 use tracing::{Instrument, debug, debug_span, info, warn};
 use webrtc::{
@@ -52,16 +57,14 @@ pub enum VideoChannelEvent {
     SignalIdr,
 }
 
-enum Message {
-    Frame(OwnedVideoFrame),
-    HdrMetadata(Option<SunshineHdrMetadata>),
-}
-
 enum State {
     SelectVideoFormat,
     Panic,
     Sending {
-        frame_sender: UnboundedSender<Message>,
+        frame_sender: mpsc::Sender<OwnedVideoFrame>,
+        hdr_sender: watch::Sender<Option<SunshineHdrMetadata>>,
+        idr_notify: Arc<Notify>,
+        drop_reported: bool,
         event_receiver: UnboundedReceiver<TrackLocalEvent>,
     },
 }
@@ -149,11 +152,16 @@ impl VideoChannel {
 
         debug!(codec = ?format, webrtc_codec = ?codec, "webrtc video channel codec selected");
 
-        let (frame_sender, mut frame_receiver) = unbounded_channel();
+        let (frame_sender, mut frame_receiver) = mpsc::channel(4);
+        let (hdr_sender, hdr_receiver) = watch::channel(None);
+        let idr_notify = Arc::new(Notify::new());
         let (event_sender, event_receiver) = unbounded_channel();
 
         self.state = State::Sending {
             frame_sender,
+            hdr_sender,
+            idr_notify,
+            drop_reported: false,
             event_receiver,
         };
 
@@ -175,16 +183,8 @@ impl VideoChannel {
             async move {
                 let mut sequence_number = 0u16;
 
-                let mut hdr_metadata = None;
-
-                while let Some(message) = frame_receiver.recv().await {
-                    let frame = match message {
-                        Message::HdrMetadata(metadata) => {
-                            hdr_metadata = metadata;
-                            continue;
-                        }
-                        Message::Frame(frame) => frame,
-                    };
+                while let Some(frame) = frame_receiver.recv().await {
+                    let hdr_metadata = *hdr_receiver.borrow();
                     let frame = frame.as_ref();
 
                     let timestamp =
@@ -209,7 +209,10 @@ impl VideoChannel {
                                 } else if buffer.data.starts_with(&[0, 0, 0, 1]) {
                                     &buffer.data[4..]
                                 } else {
-                                    warn!(data_start = ?buffer.data[0..10], "got h264 or h265 annex b data without a 3 or 4 byte start code");
+                                    warn!(
+                                        data_start = ?&buffer.data[..buffer.data.len().min(10)],
+                                        "got h264 or h265 annex b data without a 3 or 4 byte start code"
+                                    );
                                     buffer.data
                                 };
 
@@ -310,9 +313,22 @@ impl VideoChannel {
             State::SelectVideoFormat | State::Panic => {
                 panic!("VideoChannel is in an invalid state")
             }
-            State::Sending { frame_sender, .. } => {
-                let _ = frame_sender.send(Message::Frame(frame));
-            }
+            State::Sending {
+                frame_sender,
+                idr_notify,
+                drop_reported,
+                ..
+            } => match frame_sender.try_send(frame) {
+                Ok(()) => *drop_reported = false,
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    debug!("dropping queued video frame because webrtc sender channel is full");
+                    if !*drop_reported {
+                        *drop_reported = true;
+                        idr_notify.notify_one();
+                    }
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => {}
+            },
         }
     }
 
@@ -321,19 +337,27 @@ impl VideoChannel {
             State::SelectVideoFormat | State::Panic => {
                 panic!("VideoChannel is in an invalid state")
             }
-            State::Sending { frame_sender, .. } => {
-                let _ = frame_sender.send(Message::HdrMetadata(metadata));
+            State::Sending { hdr_sender, .. } => {
+                let _ = hdr_sender.send(metadata);
             }
         }
     }
 
     pub async fn drive(&mut self) -> Result<VideoChannelEvent, AppError> {
         loop {
-            let State::Sending { event_receiver, .. } = &mut self.state else {
+            let State::Sending {
+                event_receiver,
+                idr_notify,
+                ..
+            } = &mut self.state
+            else {
                 panic!("VideoChannel is in an invalid state");
             };
 
             select! {
+                _ = idr_notify.notified() => {
+                    return Ok(VideoChannelEvent::SignalIdr);
+                }
                 // This function seems cancel safe
                 result = event_receiver.recv(), if !event_receiver.is_closed() => {
                     let Some(event) = result else {
@@ -346,8 +370,10 @@ impl VideoChannel {
 
                             let packet = packet.as_any();
 
-                            if packet.downcast_ref::<PictureLossIndication>().is_some() {
-                                debug!("got picture loss indication, set need idr flag");
+                            if packet.downcast_ref::<PictureLossIndication>().is_some()
+                                || packet.downcast_ref::<FullIntraRequest>().is_some()
+                            {
+                                debug!("got keyframe request (PLI/FIR), set need idr flag");
                                 return Ok(VideoChannelEvent::SignalIdr);
                             } else if let Some(ReceiverEstimatedMaximumBitrate { .. }) =
                                 packet.downcast_ref::<ReceiverEstimatedMaximumBitrate>()
@@ -363,8 +389,94 @@ impl VideoChannel {
     }
 }
 
+/// Scores an H.264 `sdp_fmtp_line` deterministically so High profile (`64`) and
+/// higher levels (e.g. Level 4.2 `2a` / 5.0 `32`) win over Level 3.1 (`1f`) or Baseline (`42`).
+fn score_h264_fmtp(sdp_fmtp_line: &str) -> (VideoFormat, u32) {
+    let mut format = VideoFormat::H264;
+    let mut profile_score = 50u32;
+    let mut level_score = 0u32;
+
+    for (attribute, value) in sdp_fmtp_line
+        .split(';')
+        .filter_map(|pair| pair.trim().split_once('='))
+    {
+        if attribute.trim().eq_ignore_ascii_case("profile-level-id") {
+            let v = value.trim();
+            if v.is_ascii() && v.len() >= 2 {
+                let profile_prefix = &v[..2];
+                if profile_prefix.eq_ignore_ascii_case("64") {
+                    format = VideoFormat::H264;
+                    profile_score = 300;
+                } else if profile_prefix.eq_ignore_ascii_case("f4") {
+                    format = VideoFormat::H264High8_444;
+                    profile_score = 300;
+                } else if profile_prefix.eq_ignore_ascii_case("4d") {
+                    profile_score = 200;
+                } else if profile_prefix.eq_ignore_ascii_case("42") {
+                    profile_score = 100;
+                } else {
+                    debug!(profile_level_id = ?v, "found unknown h264 profile-level-id");
+                }
+            }
+            if v.is_ascii()
+                && v.len() >= 6
+                && let Ok(level) = u8::from_str_radix(&v[v.len() - 2..], 16)
+            {
+                level_score = level as u32;
+            }
+        }
+    }
+
+    (format, profile_score * 1000 + level_score)
+}
+
+/// Scores an H.265 `sdp_fmtp_line` deterministically by `level-id` within its `profile-id`.
+fn score_h265_fmtp(sdp_fmtp_line: &str) -> (VideoFormat, u32) {
+    let mut format = VideoFormat::H265;
+    let mut level_score = 0u32;
+
+    for (attribute, value) in sdp_fmtp_line
+        .split(';')
+        .filter_map(|pair| pair.trim().split_once('='))
+    {
+        let key = attribute.trim();
+        let val = value.trim();
+        if key.eq_ignore_ascii_case("profile-id") {
+            match val {
+                "1" => format = VideoFormat::H265,
+                "2" => format = VideoFormat::H265Main10,
+                _ => debug!(profile_id = ?val, "unknown h265 profile-id"),
+            }
+        } else if key.eq_ignore_ascii_case("level-id")
+            && let Ok(level) = val.parse::<u32>()
+        {
+            level_score = level;
+        }
+    }
+
+    (format, level_score)
+}
+
+fn insert_if_better(
+    formats: &mut HashMap<VideoFormat, RTCRtpCodecParameters>,
+    best_scores: &mut HashMap<VideoFormat, (u32, u8)>,
+    format: VideoFormat,
+    score: u32,
+    params: RTCRtpCodecParameters,
+) {
+    let candidate_key = (score, u8::MAX - params.payload_type);
+    if best_scores
+        .get(&format)
+        .is_none_or(|&prev| candidate_key > prev)
+    {
+        best_scores.insert(format, candidate_key);
+        formats.insert(format, params);
+    }
+}
+
 fn get_video_formats(sdp: &Session) -> HashMap<VideoFormat, RTCRtpCodecParameters> {
     let mut formats = HashMap::default();
+    let mut best_scores = HashMap::default();
 
     // -- Find and extract codec and sdp fmtp line
     let mut codec_and_clock_rate = HashMap::<_, (&str, _)>::default();
@@ -398,35 +510,26 @@ fn get_video_formats(sdp: &Session) -> HashMap<VideoFormat, RTCRtpCodecParameter
         }
     }
 
-    // -- Add all recognized codecs
+    // -- Add all recognized codecs deterministically keeping highest profile/level
     for (pt, (codec, clock_rate)) in &codec_and_clock_rate {
         let sdp_fmtp_line = sdp_fmtp_lines.get(pt).unwrap_or(&"");
         debug!(pt = *pt, codec = ?codec, clock_rate = ?clock_rate, sdp_fmtp_line = ?sdp_fmtp_line, "got codec");
 
         if codec.eq_ignore_ascii_case("H264") {
-            if !sdp_fmtp_line.contains("packetization-mode=1") {
+            if !sdp_fmtp_line
+                .split(';')
+                .any(|pair| pair.trim().eq_ignore_ascii_case("packetization-mode=1"))
+            {
                 // Single NAL mode is not supported
                 continue;
             }
 
-            // Get profile
-            let mut format = VideoFormat::H264;
-
-            let attributes = sdp_fmtp_line.split(";");
-            for (attribute, value) in attributes.filter_map(|attribute| attribute.split_once("=")) {
-                if attribute == "profile-level-id" {
-                    if value.starts_with("64") {
-                        format = VideoFormat::H264;
-                    } else if value.starts_with("f4") {
-                        format = VideoFormat::H264High8_444;
-                    } else {
-                        debug!(profile_level_id = ?value, "found unknown h264 profile-level-id");
-                    }
-                }
-            }
-
-            formats.insert(
+            let (format, score) = score_h264_fmtp(sdp_fmtp_line);
+            insert_if_better(
+                &mut formats,
+                &mut best_scores,
                 format,
+                score,
                 RTCRtpCodecParameters {
                     rtp_codec: RTCRtpCodec {
                         mime_type: MIME_TYPE_H264.to_string(),
@@ -439,22 +542,12 @@ fn get_video_formats(sdp: &Session) -> HashMap<VideoFormat, RTCRtpCodecParameter
                 },
             );
         } else if codec.eq_ignore_ascii_case("H265") {
-            // Get profile
-            let mut format = VideoFormat::H265;
-
-            let attributes = sdp_fmtp_line.split(";");
-            for (attribute, value) in attributes.filter_map(|attribute| attribute.split_once("=")) {
-                if attribute == "profile-id" {
-                    match value {
-                        "1" => format = VideoFormat::H265,
-                        "2" => format = VideoFormat::H265Main10,
-                        _ => debug!(profile_id = ?value, "unknown h265 profile-id"),
-                    }
-                }
-            }
-
-            formats.insert(
+            let (format, score) = score_h265_fmtp(sdp_fmtp_line);
+            insert_if_better(
+                &mut formats,
+                &mut best_scores,
                 format,
+                score,
                 RTCRtpCodecParameters {
                     rtp_codec: RTCRtpCodec {
                         mime_type: MIME_TYPE_HEVC.to_string(),
@@ -467,26 +560,29 @@ fn get_video_formats(sdp: &Session) -> HashMap<VideoFormat, RTCRtpCodecParameter
                 },
             );
         } else if codec.eq_ignore_ascii_case("AV1") {
-            // Get profile
             let mut format = VideoFormat::Av1Main8;
 
-            let attributes = sdp_fmtp_line.split(";");
-            for (attribute, value) in attributes.filter_map(|attribute| attribute.split_once("=")) {
-                if attribute == "profile" {
-                    match value {
+            for (attribute, value) in sdp_fmtp_line
+                .split(';')
+                .filter_map(|pair| pair.trim().split_once('='))
+            {
+                if attribute.trim() == "profile" {
+                    match value.trim() {
                         "1" => format = VideoFormat::Av1Main8,
                         "2" => format = VideoFormat::Av1High8_444,
                         "4" => {
                             // TODO: range extensions
                         }
-                        // TODO: how do the Main10 / High10 profiles work?
                         _ => debug!(profile = ?value, "unknown av1 profile"),
                     }
                 }
             }
 
-            formats.insert(
+            insert_if_better(
+                &mut formats,
+                &mut best_scores,
                 format,
+                1,
                 RTCRtpCodecParameters {
                     rtp_codec: RTCRtpCodec {
                         mime_type: MIME_TYPE_AV1.to_string(),
@@ -539,4 +635,50 @@ pub(super) fn video_rtcp_feedback() -> Vec<RTCPFeedback> {
             parameter: "".to_string(),
         },
     ]
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::get_video_formats;
+    use moonlight_common::{stream::video::VideoFormat, webrtc::sdp::Session};
+
+    #[test]
+    fn prefers_highest_h264_high_profile_level_over_baseline_or_level31() {
+        let sdp_text = "v=0\r\n\
+            o=- 1 1 IN IP4 127.0.0.1\r\n\
+            s=-\r\n\
+            t=0 0\r\n\
+            m=video 9 UDP/TLS/RTP/SAVPF 96 98 100 102\r\n\
+            a=rtpmap:96 H264/90000\r\n\
+            a=fmtp:96 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f\r\n\
+            a=rtpmap:98 H264/90000\r\n\
+            a=fmtp:98 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f\r\n\
+            a=rtpmap:100 H264/90000\r\n\
+            a=fmtp:100 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64002a\r\n\
+            a=rtpmap:102 H264/90000\r\n\
+            a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f\r\n";
+
+        let session = Session::parse(sdp_text.as_bytes()).unwrap();
+        let formats = get_video_formats(&session);
+        let h264 = formats.get(&VideoFormat::H264).unwrap();
+
+        assert_eq!(h264.payload_type, 100);
+        assert!(h264.rtp_codec.sdp_fmtp_line.contains("profile-level-id=64002a"));
+    }
+
+    #[test]
+    fn non_ascii_profile_level_id_does_not_panic() {
+        let sdp_text = "v=0\r\n\
+            o=- 1 1 IN IP4 127.0.0.1\r\n\
+            s=-\r\n\
+            t=0 0\r\n\
+            m=video 9 UDP/TLS/RTP/SAVPF 96\r\n\
+            a=rtpmap:96 H264/90000\r\n\
+            a=fmtp:96 packetization-mode=1;profile-level-id=🦀abc\r\n";
+
+        let session = Session::parse(sdp_text.as_bytes()).unwrap();
+        let formats = get_video_formats(&session);
+        assert!(formats.contains_key(&VideoFormat::H264));
+    }
 }

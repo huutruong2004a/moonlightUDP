@@ -74,6 +74,10 @@ export default {
                     from: "./web/manifest.json",
                     to: "manifest.json"
                 },
+                {
+                    from: "./web/custom",
+                    to: "."
+                },
             ],
         }),
     ],

@@ -1,16 +1,16 @@
 import { Api, fetchApi, WebRTCAnswer } from "../../api"
 import { StreamKeys } from "../../api_bindings"
-import { ActiveGamepads, ClientInputEvent, ClientInputEvent_Tags, ControlPacket, ControlPacketConfig, controlPacketDeserialize, controlPacketSerialize, KeyAction, keyStatesCanStore, keyStatesEmpty, keyStatesSetPressed, MouseButton, MouseButtonAction, PacketDirection, VideoFormats, WebRtcSessionAnswer, webrtcSessionAnswerParse, WebRtcSessionOffer, webrtcSessionOfferApply } from "../../uniffi/moonlight_common_bindings"
+import { ActiveGamepads, ClientInputEvent, ClientInputEvent_Tags, ControlPacket, ControlPacketConfig, controlPacketDeserialize, controlPacketSerialize, KeyAction, KeyModifiers, MouseButton, MouseButtonAction, PacketDirection, VideoFormats, WebRtcSessionAnswer, webrtcSessionAnswerParse, WebRtcSessionOffer, webrtcSessionOfferApply } from "../../uniffi/moonlight_common_bindings"
 import { globalObject, wait } from "../../util"
 import { TrackAudioPlayer } from "../audio/index"
 import { RtpTrackSenderPipe } from "../audio/rtp_track_sender_pipe"
-import { I16_MAX, U16_MAX, U8_MAX } from "../buffer"
+import { I16_MAX, U8_MAX } from "../buffer"
 import { createControllerPacketBitflags } from "../gamepad"
 import { Logger } from "../log"
 import { buildPipeline, getPipe, getRootPipe, Pipe, Pipeline, pipelineInputType, pipelineOutputType, pipelineToString } from "../pipeline"
 import { StatValue } from "../stats"
 import { TrackVideoRenderer } from "../video/index"
-import { generateControlPacketConfig, IControlStream, Transport, TransportConnectData, TransportOptions, TransportShutdown } from "./index"
+import { generateControlPacketConfig, IControlStream, takeRelativeMouseStep, Transport, TransportConnectData, TransportOptions, TransportShutdown } from "./index"
 
 export class WebRTCTransport implements Transport {
 
@@ -317,6 +317,8 @@ export class WebRTCTransport implements Transport {
     }
 
     async close(): Promise<void> {
+        this.controlStream.close()
+
         // Close the peer
         this.peer.close()
 
@@ -347,8 +349,18 @@ export class WebRTCTransport implements Transport {
                 // Video Stream
                 if ("type" in value && "kind" in value
                     && value.type == "inbound-rtp" && value.kind == "video"
+                    && "codecId" in value && typeof value.codecId == "string"
                 ) {
-
+                    const codecStat = stats.get(value.codecId)
+                    const mimeType = typeof codecStat?.mimeType == "string" ? codecStat.mimeType.toLowerCase() : ""
+                    const fmtp = typeof codecStat?.sdpFmtpLine == "string" ? codecStat.sdpFmtpLine : ""
+                    if (mimeType.includes("h265") || mimeType.includes("hevc")) {
+                        return fmtp.includes("profile-id=2") ? "h265Main10" : "h265"
+                    } else if (mimeType.includes("av1")) {
+                        return "av1Main8"
+                    } else if (mimeType.includes("h264")) {
+                        return "h264"
+                    }
                 }
             }
             tries += 1
@@ -416,6 +428,8 @@ export class WebRTCTransport implements Transport {
     }
 }
 
+const MOUSE_SEND_INTERVAL_MS = 3
+
 class WebRtcControlStream implements IControlStream {
 
     private logger?: Logger
@@ -425,27 +439,27 @@ class WebRtcControlStream implements IControlStream {
     private channel: RTCDataChannel | null = null
     private mouseAbsolute: RTCDataChannel
     private mouse: RTCDataChannel
-    private keysCompact: RTCDataChannel
     private keys: RTCDataChannel
     private touch: RTCDataChannel
     private controller: RTCDataChannel
+    private closed = false
+    private mouseFlushTimer: number | null = null
+    private lastMouseSendMs = 0
 
     // Input Batching
     private mouseState:
         { x: number, y: number, referenceWidth: number, referenceHeight: number } |
         { moveX: number, moveY: number }
         = { moveX: 0, moveY: 0 }
-    private mouseScrollX = 0
-    private mouseScrollY = 0
+    private lastSentMouseAbsolute: { x: number, y: number, referenceWidth: number, referenceHeight: number } | null = null
 
-    private remoteKeyStates: Set<number> = new Set()
     private currentPressedKeys: Set<number> = new Set()
-    private keyStatesSequenceNumber = 0
 
     private controllerStates: Array<boolean> = []
 
     // Buffering
     private packetBuffer: Array<ControlPacket> = []
+    private keysBuffer: Array<ControlPacket> = []
 
     constructor(peer: RTCPeerConnection, logger?: Logger) {
         this.logger = logger
@@ -466,14 +480,11 @@ class WebRtcControlStream implements IControlStream {
         })
         this.mouse.bufferedAmountLowThreshold = this.maxBufferedAmount(this.mouse)
 
-        this.keysCompact = peer.createDataChannel("moonlight.control.keysCompact", {
-            ordered: false,
-            maxRetransmits: 0,
-        })
-        this.keysCompact.bufferedAmountLowThreshold = this.maxBufferedAmount(this.keysCompact)
-
         this.keys = peer.createDataChannel("moonlight.control.keys")
+        this.keys.binaryType = "arraybuffer"
         this.keys.bufferedAmountLowThreshold = this.maxBufferedAmount(this.keys)
+        this.keys.addEventListener("open", this.boundFlushKeys)
+        this.keys.addEventListener("bufferedamountlow", this.boundFlushKeys)
 
         this.touch = peer.createDataChannel("moonlight.control.touch")
         this.touch.bufferedAmountLowThreshold = this.maxBufferedAmount(this.touch)
@@ -483,18 +494,15 @@ class WebRtcControlStream implements IControlStream {
             maxRetransmits: 0,
         })
         this.controller.bufferedAmountLowThreshold = this.maxBufferedAmount(this.controller)
-
-        // Hook into frame loop for sending packets
-        this.sendBatchedInputs()
     }
 
     private maxBufferedAmount(channel: RTCDataChannel): number {
         switch (channel) {
             case this.mouseAbsolute:
             case this.mouse:
-            case this.keysCompact:
+                return 2048
             case this.keys:
-                return 512
+                return 16 * 1024
             case this.controller:
                 return 4 * 512
             case this.touch:
@@ -521,6 +529,7 @@ class WebRtcControlStream implements IControlStream {
             this.channel.bufferedAmountLowThreshold = this.maxBufferedAmount(this.channel)
 
             this.trySendBufferedPackets()
+            this.flushKeys()
         } else {
             this.channel?.removeEventListener("open", this.boundTrySendBufferedPackets)
             this.channel?.removeEventListener("bufferedamountlow", this.boundTrySendBufferedPackets)
@@ -562,6 +571,7 @@ class WebRtcControlStream implements IControlStream {
                     referenceWidth: input.inner.referenceWidth,
                     referenceHeight: input.inner.referenceHeight,
                 }
+                this.flushMouse(false)
                 break
             case ClientInputEvent_Tags.MouseMoveRelative:
                 if ("moveX" in this.mouseState) {
@@ -573,42 +583,26 @@ class WebRtcControlStream implements IControlStream {
                         moveY: input.inner.deltaY
                     }
                 }
+                this.flushMouse(false)
                 break
             case ClientInputEvent_Tags.MouseScrollVertical:
-                this.mouseScrollY += input.inner.scrollY
+                this.trySendOn(this.mouseAbsolute, new ControlPacket.MouseScroll({
+                    scrollAmount1: input.inner.scrollY,
+                    scrollAmount2: input.inner.scrollY,
+                    zero: 0,
+                }))
                 break
             case ClientInputEvent_Tags.MouseScrollHorizontal:
-                this.mouseScrollX += input.inner.scrollX
+                this.trySendOn(this.mouseAbsolute, new ControlPacket.MouseHorizontalScroll({
+                    scrollAmount: input.inner.scrollX
+                }))
                 break
             case ClientInputEvent_Tags.MouseButton:
-                let keyCode = null
-                switch (input.inner.button) {
-                    case MouseButton.Left:
-                        keyCode = StreamKeys.VK_LBUTTON
-                        break
-                    case MouseButton.Middle:
-                        keyCode = StreamKeys.VK_MBUTTON
-                        break
-                    case MouseButton.Right:
-                        keyCode = StreamKeys.VK_RBUTTON
-                        break
-                    case MouseButton.X1:
-                        keyCode = StreamKeys.VK_XBUTTON1
-                        break
-                    case MouseButton.X2:
-                        keyCode = StreamKeys.VK_XBUTTON2
-                        break
-                }
-
-                if (keyCode) {
-                    if (input.inner.action == MouseButtonAction.Press) {
-                        this.currentPressedKeys.add(keyCode)
-                    } else {
-                        this.currentPressedKeys.delete(keyCode)
-                    }
-                }
-
-                this.sendKeysCompact()
+                this.flushMouse(true)
+                this.sendReliableKeyPacket(new ControlPacket.MouseButton({
+                    action: input.inner.action,
+                    button: input.inner.button,
+                }))
                 break
             case ClientInputEvent_Tags.Keyboard:
                 if (input.inner.action == KeyAction.Down) {
@@ -617,7 +611,13 @@ class WebRtcControlStream implements IControlStream {
                     this.currentPressedKeys.delete(input.inner.keyCode)
                 }
 
-                this.sendKeysCompact()
+                this.sendReliableKeyPacket(new ControlPacket.Keyboard({
+                    action: input.inner.action,
+                    flags: input.inner.flags,
+                    keyCode: input.inner.keyCode,
+                    modifiers: this.currentModifiers(),
+                    zero: 0,
+                }))
                 break
             case ClientInputEvent_Tags.ControllerConnect:
                 controllerNumber = input.inner.controllerNumber % 16
@@ -735,125 +735,122 @@ class WebRtcControlStream implements IControlStream {
         }
     }
 
-    private boundSendBatchedInputs = this.sendBatchedInputs.bind(this)
-    private sendBatchedInputs() {
-        if (this.channel?.readyState == "closed") {
+    close(): void {
+        if (this.closed) {
             return
         }
-        globalObject().requestAnimationFrame(this.boundSendBatchedInputs)
-
-        // -- Send mouse
-        if ("x" in this.mouseState) {
-            this.trySendOn(this.mouseAbsolute, new ControlPacket.MouseMoveAbsolute({
-                x: this.mouseState.x,
-                y: this.mouseState.y,
-                referenceWidth: this.mouseState.referenceWidth,
-                referenceHeight: this.mouseState.referenceHeight,
-                unused: 0,
-            }))
-        } else {
-            const notChanged = this.mouseState.moveX == 0 && this.mouseState.moveY == 0
-            const changed = !notChanged
-
-            if (changed) {
-                this.trySendOn(this.mouse, new ControlPacket.MouseMoveRelative({
-                    deltaX: this.mouseState.moveX,
-                    deltaY: this.mouseState.moveY
-                }))
-            }
-
-            this.mouseState = {
-                moveX: 0,
-                moveY: 0,
-            }
+        this.closed = true
+        if (this.mouseFlushTimer != null) {
+            globalObject().clearTimeout(this.mouseFlushTimer)
+            this.mouseFlushTimer = null
         }
-
-        // -- Send Mouse Scroll
-        if (this.mouseScrollX != 0) {
-            this.trySendOn(this.mouseAbsolute, new ControlPacket.MouseHorizontalScroll({
-                scrollAmount: this.mouseScrollX
-            }))
-            this.mouseScrollX = 0
-        }
-        if (this.mouseScrollY != 0) {
-            this.trySendOn(this.mouseAbsolute, new ControlPacket.MouseScroll({
-                scrollAmount1: this.mouseScrollY,
-                scrollAmount2: this.mouseScrollY,
-                zero: 0,
-            }))
-            this.mouseScrollY = 0
-        }
-
-        this.sendKeysCompact()
+        this.keys.removeEventListener("open", this.boundFlushKeys)
+        this.keys.removeEventListener("bufferedamountlow", this.boundFlushKeys)
+        this.setChannel(null)
+        this.packetBuffer.length = 0
+        this.keysBuffer.length = 0
     }
 
-    private sendKeysCompact() {
-        // Get key modifiers for sending reliable keys as fallback
-        let modifiers = { alt: false, ctrl: false, meta: false, shift: false }
-        if (this.currentPressedKeys.has(StreamKeys.VK_SHIFT) || this.currentPressedKeys.has(StreamKeys.VK_LSHIFT) || this.currentPressedKeys.has(StreamKeys.VK_RSHIFT)) {
-            modifiers.shift = true
-        }
-        if (this.currentPressedKeys.has(StreamKeys.VK_LWIN) || this.currentPressedKeys.has(StreamKeys.VK_RWIN)) {
-            modifiers.meta = true
-        }
-        if (this.currentPressedKeys.has(StreamKeys.VK_CONTROL) || this.currentPressedKeys.has(StreamKeys.VK_LCONTROL) || this.currentPressedKeys.has(StreamKeys.VK_RCONTROL)) {
-            modifiers.ctrl = true
-        }
-        if (this.currentPressedKeys.has(StreamKeys.VK_MENU) || this.currentPressedKeys.has(StreamKeys.VK_LMENU) || this.currentPressedKeys.has(StreamKeys.VK_RMENU)) {
-            modifiers.alt = true
+    private boundFlushMouseTimer = () => {
+        this.mouseFlushTimer = null
+        this.flushMouse(true)
+    }
+
+    private flushMouse(force: boolean) {
+        if (this.closed || !this.config) {
+            return
         }
 
-        let keyStates = keyStatesEmpty()
+        const now = performance.now()
+        const elapsed = now - this.lastMouseSendMs
+        if (!force && elapsed < MOUSE_SEND_INTERVAL_MS) {
+            if (this.mouseFlushTimer == null) {
+                const waitMs = Math.max(1, Math.ceil(MOUSE_SEND_INTERVAL_MS - elapsed))
+                this.mouseFlushTimer = globalObject().setTimeout(this.boundFlushMouseTimer, waitMs)
+            }
+            return
+        }
 
-        // Go through pressed keys
-        for (const key of this.currentPressedKeys) {
-            if (keyStatesCanStore(keyStates, key)) {
-                keyStates = keyStatesSetPressed(keyStates, key, KeyAction.Down)
-            } else {
-                // only send reliable key press if the host doesn't know about it
-                if (this.remoteKeyStates.has(key)) {
-                    continue
+        if (this.mouseFlushTimer != null) {
+            globalObject().clearTimeout(this.mouseFlushTimer)
+            this.mouseFlushTimer = null
+        }
+
+        if ("x" in this.mouseState) {
+            const changed = !this.lastSentMouseAbsolute
+                || this.lastSentMouseAbsolute.x !== this.mouseState.x
+                || this.lastSentMouseAbsolute.y !== this.mouseState.y
+                || this.lastSentMouseAbsolute.referenceWidth !== this.mouseState.referenceWidth
+                || this.lastSentMouseAbsolute.referenceHeight !== this.mouseState.referenceHeight
+            if (changed) {
+                const candidate = { ...this.mouseState }
+                if (this.trySendOn(this.mouseAbsolute, new ControlPacket.MouseMoveAbsolute({
+                    x: candidate.x,
+                    y: candidate.y,
+                    referenceWidth: candidate.referenceWidth,
+                    referenceHeight: candidate.referenceHeight,
+                    unused: 0,
+                }))) {
+                    this.lastSentMouseAbsolute = candidate
+                    this.lastMouseSendMs = now
                 }
-
-                this.trySendOn(this.keys, new ControlPacket.Keyboard({
-                    action: KeyAction.Down,
-                    flags: { sunshineNonNormalized: false },
-                    keyCode: key,
-                    modifiers,
-                    zero: 0,
-                }))
-
-                this.remoteKeyStates.add(key)
+            }
+        } else {
+            this.lastSentMouseAbsolute = null
+            const step = takeRelativeMouseStep(this.mouseState)
+            if (step) {
+                if (this.trySendOn(this.mouse, new ControlPacket.MouseMoveRelative({
+                    deltaX: step.dx,
+                    deltaY: step.dy,
+                }))) {
+                    this.mouseState.moveX -= step.dx
+                    this.mouseState.moveY -= step.dy
+                    this.lastMouseSendMs = now
+                }
             }
         }
+    }
 
-        // Make a copy to not delete while iterating
-        const remoteKeyStates = [...this.remoteKeyStates]
-
-        for (const key of remoteKeyStates) {
-            if (!this.currentPressedKeys.has(key) && !keyStatesCanStore(keyStates, key)) {
-                this.trySendOn(this.keys, new ControlPacket.Keyboard({
-                    action: KeyAction.Up,
-                    flags: { sunshineNonNormalized: false },
-                    keyCode: key,
-                    modifiers,
-                    zero: 0,
-                }))
-
-                this.remoteKeyStates.delete(key)
+    private boundFlushKeys = this.flushKeys.bind(this)
+    private flushKeys() {
+        if (!this.config || this.keys.readyState != "open") {
+            return
+        }
+        while (this.keysBuffer.length > 0 && this.keys.bufferedAmount <= this.maxBufferedAmount(this.keys)) {
+            const next = this.keysBuffer.shift()
+            if (next) {
+                this.trySendOn(this.keys, next)
             }
         }
+    }
 
-        // Send key states
-        this.trySendOn(this.keysCompact, new ControlPacket.WebState({
-            sequenceNumber: this.keyStatesSequenceNumber,
-            keys: keyStates
-        }))
-
-        if (this.keyStatesSequenceNumber >= U16_MAX - 1) {
-            this.keyStatesSequenceNumber = 0
+    private sendReliableKeyPacket(packet: ControlPacket) {
+        if (!this.config || this.keys.readyState != "open" || this.keys.bufferedAmount > this.maxBufferedAmount(this.keys)) {
+            this.keysBuffer.push(packet)
+            return
         }
-        this.keyStatesSequenceNumber += 1
+        this.flushKeys()
+        if (this.keysBuffer.length > 0 || this.keys.bufferedAmount > this.maxBufferedAmount(this.keys)) {
+            this.keysBuffer.push(packet)
+            return
+        }
+        this.trySendOn(this.keys, packet)
+    }
+
+    private currentModifiers(): KeyModifiers {
+        return {
+            shift: this.currentPressedKeys.has(StreamKeys.VK_SHIFT)
+                || this.currentPressedKeys.has(StreamKeys.VK_LSHIFT)
+                || this.currentPressedKeys.has(StreamKeys.VK_RSHIFT),
+            meta: this.currentPressedKeys.has(StreamKeys.VK_LWIN)
+                || this.currentPressedKeys.has(StreamKeys.VK_RWIN),
+            ctrl: this.currentPressedKeys.has(StreamKeys.VK_CONTROL)
+                || this.currentPressedKeys.has(StreamKeys.VK_LCONTROL)
+                || this.currentPressedKeys.has(StreamKeys.VK_RCONTROL),
+            alt: this.currentPressedKeys.has(StreamKeys.VK_MENU)
+                || this.currentPressedKeys.has(StreamKeys.VK_LMENU)
+                || this.currentPressedKeys.has(StreamKeys.VK_RMENU),
+        }
     }
 
     private getControllerMask(): ActiveGamepads {
@@ -866,23 +863,25 @@ class WebRtcControlStream implements IControlStream {
         return gamepads as ActiveGamepads
     }
 
-    private trySendOn(channel: RTCDataChannel, packet: ControlPacket) {
+    private trySendOn(channel: RTCDataChannel, packet: ControlPacket): boolean {
         if (!this.config) {
-            return
+            return false
         }
         if (channel.readyState != "open") {
-            return
+            return false
         }
 
         if (channel.bufferedAmount > this.maxBufferedAmount(channel)) {
             // Cannot send more packets because of buffered amount
             // -> Drop the packet
-            return
+            return false
         }
 
         const buffer = controlPacketSerialize(this.config, packet)
         if (buffer) {
             channel.send(buffer)
+            return true
         }
+        return false
     }
 }

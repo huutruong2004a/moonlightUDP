@@ -82,6 +82,7 @@ export const frFr: Translations = {
         language: "Langue",
         dataTransport: "Transport des données",
         auto: "Auto",
+        webTransport: "WebTransport QUIC (Latence Ultra Basse)",
         webSocket: "Web Socket",
         enterFullscreenOnStreamStart: "Passer en plein écran à la première interaction avec la diffusion",
         saveRoleDefaults: "Enregistrer par défaut pour le rôle",

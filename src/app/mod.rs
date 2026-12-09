@@ -15,7 +15,7 @@ use futures_concurrency::future::RaceOk;
 use hex::FromHexError;
 use moonlight_common::{
     crypto::rustcrypto::{RustCryptoBackend, RustCryptoError},
-    http::{client::tokio_hyper::TokioHyperClient, pair::PairingCryptoBackend},
+    http::{client::tokio::TokioClient, pair::PairingCryptoBackend},
 };
 use thiserror::Error;
 use tokio::sync::RwLock;
@@ -183,7 +183,7 @@ struct AppInner {
     streams: RwLock<HashMap<StreamId, Stream>>,
 }
 
-pub type RequestClient = TokioHyperClient;
+pub type RequestClient = TokioClient;
 
 pub struct App {
     inner: Arc<AppInner>,
@@ -399,6 +399,14 @@ impl App {
             id: user_id,
             cache_storage: Some(user.into()),
         })
+    }
+
+    pub(crate) async fn authenticated_user_for_ticket(
+        &self,
+        user_id: UserId,
+    ) -> Result<AuthenticatedUser, AppError> {
+        let user = self.user_by_id(user_id).await?;
+        Ok(AuthenticatedUser { inner: user })
     }
     pub async fn user_by_name(&self, name: &str) -> Result<User, AppError> {
         let (user_id, user) = self.inner.storage.get_user_by_name(name).await?;

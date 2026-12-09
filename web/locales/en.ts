@@ -80,6 +80,7 @@ export const en = {
         language: "Language",
         dataTransport: "Data Transport",
         auto: "Auto",
+        webTransport: "WebTransport QUIC (Ultra Low Latency)",
         webSocket: "Web Socket",
         enterFullscreenOnStreamStart: "Enter Fullscreen On First Stream Interaction",
         saveRoleDefaults: "Save As Role Defaults",

@@ -1,4 +1,4 @@
-use std::{pin::pin, sync::Arc, time::Duration};
+use std::{pin::pin, time::Duration};
 
 use crate::api::{
     bindings::{
@@ -6,32 +6,23 @@ use crate::api::{
         WebSocketClientboundMessage, WebSocketServerboundMessage, WebSocketStreamResponse,
     },
     stream::{
-        PACKET_SIZE, apply_role_restrictions,
+        open_data_moonlight_stream,
         web_socket::delay_controller::{DelayController, DelayState},
     },
 };
 use actix_web::{Error, HttpRequest, HttpResponse, get, rt::spawn, web::Payload};
 use actix_ws::{Message, MessageStream, Session};
 use bytes::Bytes;
-use moonlight_common::{
-    AppId,
-    crypto::rustcrypto::RustCryptoBackend,
-    stream::{
-        AesIv, AesKey, EncryptionFlags, MoonlightStreamSettings, StreamingConfig,
-        audio::AudioConfig,
-        control::ActiveGamepads,
-        proto::{
-            MoonlightStreamSetup,
-            audio::AudioStreamEvent,
-            control::{
-                ControlStreamEvent,
-                packet::{ControlPacket, ControlPacketConfig, PacketDirection},
-            },
-            video::VideoStreamEvent,
+use moonlight_common::stream::{
+    proto::{
+        audio::stream::AudioStreamEvent,
+        control::{
+            packet::{ControlPacket, ControlPacketConfig, PacketDirection},
+            stream::ControlStreamEvent,
         },
-        tokio::{MoonlightStream, MoonlightStreamEvent},
-        video::{ColorRange, ColorSpace, VideoCapabilities, VideoFormats},
+        video::stream::VideoStreamEvent,
     },
+    tokio::{MoonlightStream, MoonlightStreamEvent},
 };
 use tokio::{
     select,
@@ -42,7 +33,7 @@ use tracing::{Instrument, debug, debug_span, error, info, instrument, trace, war
 
 use crate::{
     api::stream::create_control_packet_config,
-    app::{AppError, host::HostId, user::AuthenticatedUser},
+    app::{AppError, user::AuthenticatedUser},
 };
 
 /// Queue delay below which the client has caught up and video is sent again.
@@ -122,7 +113,10 @@ async fn handle_ws(
     };
 
     // Deserialize message
-    let stream_request = match stream_request.expect("stream request") {
+    let Some(stream_request) = stream_request else {
+        return Err(AppError::StreamClosed);
+    };
+    let stream_request = match stream_request {
         Ok(Message::Text(text)) => text,
         Ok(message) => {
             error!(message = ?message, "web socket received unexpected start message");
@@ -146,84 +140,9 @@ async fn handle_ws(
         }
     };
 
-    // -- Get host
-    let host_id = HostId(stream_request.host_id);
-    let mut host = user.host(host_id).await?;
-
-    let host = host.use_host(&mut user).await?;
-
-    if !host.is_paired().await.map_err(AppError::from)? {
-        return Err(AppError::HostNotPaired);
-    }
-
-    // -- Get Apps
-    let app_id = AppId(stream_request.app_id);
-    let apps = host.app_list().await?;
-    let app_title = apps
-        .into_iter()
-        .find(|app| app.id == app_id)
-        .map(|app| app.title);
-
-    // -- Start stream
-    // get settings
-    let mut settings = MoonlightStreamSettings {
-        width: stream_request.width,
-        height: stream_request.height,
-        fps: stream_request.fps,
-        fps_x100: stream_request.fps * 100,
-        bitrate: stream_request.bitrate,
-        packet_size: PACKET_SIZE,
-        encryption_flags: EncryptionFlags::AUDIO | EncryptionFlags::FOUNDATION_MICROPHONE,
-        streaming_remotely: StreamingConfig::Auto,
-        sops: true,
-        hdr: stream_request.hdr,
-        supported_video_formats: VideoFormats::from_bits_retain(stream_request.supported_codecs),
-        // TODO: color range?
-        color_space: ColorSpace::Rec709,
-        color_range: ColorRange::Limited,
-        local_audio_play_mode: stream_request.local_audio_play_mode,
-        audio_config: AudioConfig::STEREO,
-        gamepads_attached: ActiveGamepads::empty(),
-        gamepads_persist_after_disconnect: false,
-        // TODO: mic?
-        enable_mic: false,
-    };
-
-    // apply permissions
-    apply_role_restrictions(&permissions, &mut settings);
-
-    // adjust settings
-    let server_version = host.version().await?;
-    let gfe_version = host.gfe_version().await?;
-    let server_codec_mode_support = host.server_codec_mode_support().await?;
-    settings.adjust_for_server(server_version, &gfe_version, server_codec_mode_support)?;
-
-    // encryption
-    let aes_key = AesKey::new_random(&RustCryptoBackend)?;
-    let aes_iv = AesIv::new_random(&RustCryptoBackend)?;
-
-    info!(settings = ?settings, "starting stream");
-
-    // start stream
-    let config = host
-        .start_stream(
-            app_id,
-            &settings,
-            aes_key,
-            aes_iv,
-            MoonlightStreamSetup::launch_query_parameters(),
-        )
-        .await?;
-
-    info!(config = ?config, "connecting to host");
-
-    let stream = MoonlightStream::connect(
-        config,
-        settings,
-        Arc::new(RustCryptoBackend),
-        VideoCapabilities::default(),
-    )
-    .await?;
+    // -- Start stream via shared data-transport helper
+    let (stream, app_title) =
+        open_data_moonlight_stream(&mut user, &permissions, &stream_request).await?;
 
     // send stream start response
     let audio_setup = stream.audio_setup();
@@ -540,4 +459,33 @@ fn send_ws_message(
     }
 
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::select_data_video_formats;
+    use moonlight_common::stream::video::VideoFormats;
+
+    #[test]
+    fn ws_video_formats_respects_preferred_intersection() {
+        let allowed_supported = VideoFormats::H264 | VideoFormats::H265;
+        let preferred = VideoFormats::H264;
+        assert_eq!(
+            select_data_video_formats(allowed_supported, preferred),
+            VideoFormats::H264
+        );
+    }
+
+    #[test]
+    fn ws_video_formats_falls_back_when_preferred_empty_or_disjoint() {
+        let allowed_supported = VideoFormats::H264;
+        assert_eq!(
+            select_data_video_formats(allowed_supported, VideoFormats::empty()),
+            VideoFormats::H264
+        );
+        assert_eq!(
+            select_data_video_formats(allowed_supported, VideoFormats::H265),
+            VideoFormats::H264
+        );
+    }
 }

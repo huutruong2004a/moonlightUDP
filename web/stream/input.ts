@@ -253,7 +253,9 @@ export class StreamInput {
     }
     onMouseMove(event: MouseEvent, rect: DOMRect) {
         if (this.config.mouseMode == "relative") {
-            this.sendMouseMoveClientCoordinates(event.movementX, event.movementY, rect)
+            if (event.movementX !== 0 || event.movementY !== 0) {
+                this.sendMouseMove(event.movementX, event.movementY)
+            }
         } else if (this.config.mouseMode == "follow") {
             this.sendMousePositionClientCoordinates(event.clientX, event.clientY, rect)
         } else if (this.config.mouseMode == "localCursor") {

@@ -1,0 +1,895 @@
+/* Enterprise SaaS Theme (Light + Dark) · Stripe / Linear / shadcn-ui */
+:root,
+html[data-theme="dark"] {
+    --c-bg: #09090b;
+    --c-surface: #121216;
+    --c-surface-2: #18181d;
+    --c-surface-hover: #1e1e26;
+    --c-input: #0e0e12;
+    --c-border: rgba(255, 255, 255, 0.09);
+    --c-border-strong: rgba(255, 255, 255, 0.22);
+    --c-accent: #3b82f6;
+    --c-accent-hover: #2563eb;
+    --c-accent-soft: rgba(59, 130, 246, 0.16);
+    --c-text: #f8fafc;
+    --c-text-muted: #94a3b8;
+    --c-btn-ghost: rgba(255, 255, 255, 0.05);
+    --c-btn-ghost-hover: rgba(255, 255, 255, 0.11);
+    --c-switch-bg: #27272a;
+    --c-header-bg: rgba(9, 9, 11, 0.88);
+    --c-shadow: 0 4px 16px rgba(0, 0, 0, 0.36);
+    --c-shadow-lg: 0 20px 52px rgba(0, 0, 0, 0.72);
+    --c-icon-filter: none;
+    --c-green: #22c55e;
+    --c-yellow: #eab308;
+    --c-red: #ef4444;
+    --c-font: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+html[data-theme="light"] {
+    --c-bg: #f8fafc;
+    --c-surface: #ffffff;
+    --c-surface-2: #f1f5f9;
+    --c-surface-hover: #f8fafc;
+    --c-input: #ffffff;
+    --c-border: #e2e8f0;
+    --c-border-strong: #cbd5e1;
+    --c-accent: #2563eb;
+    --c-accent-hover: #1d4ed8;
+    --c-accent-soft: rgba(37, 99, 235, 0.1);
+    --c-text: #0f172a;
+    --c-text-muted: #64748b;
+    --c-btn-ghost: #f1f5f9;
+    --c-btn-ghost-hover: #e2e8f0;
+    --c-switch-bg: #cbd5e1;
+    --c-header-bg: rgba(255, 255, 255, 0.9);
+    --c-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+    --c-shadow-lg: 0 18px 44px rgba(15, 23, 42, 0.16);
+    --c-icon-filter: brightness(0) saturate(100%) opacity(0.78);
+}
+
+html body {
+    background-color: var(--c-bg) !important;
+    color: var(--c-text) !important;
+    font-family: var(--c-font) !important;
+    text-shadow: none !important;
+    padding-top: 0 !important;
+    margin: 0 !important;
+}
+
+html body::before {
+    background: var(--c-bg) !important;
+}
+
+html body.stream,
+html body.stream::before {
+    background: #000000 !important;
+    background-color: #000000 !important;
+}
+
+h1, h2, h3, p, label, a, span, .textlike {
+    text-shadow: none !important;
+}
+
+body:not(.stream) label,
+body:not(.stream) p,
+body:not(.stream) h1,
+body:not(.stream) h2,
+body:not(.stream) h3,
+body:not(.stream) a,
+body:not(.stream) .textlike {
+    color: var(--c-text) !important;
+}
+
+/* --- Top Header Bar --- */
+.top-line {
+    position: sticky !important;
+    top: 0 !important;
+    z-index: 900 !important;
+    height: 58px !important;
+    padding: 0 28px !important;
+    margin: 0 !important;
+    background: var(--c-header-bg) !important;
+    backdrop-filter: blur(14px) !important;
+    -webkit-backdrop-filter: blur(14px) !important;
+    border-bottom: 1px solid var(--c-border) !important;
+    box-shadow: var(--c-shadow) !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    animation: none !important;
+    box-sizing: border-box !important;
+}
+
+.top-line > h1 {
+    font-size: 1.05rem !important;
+    font-weight: 700 !important;
+    letter-spacing: -0.01em !important;
+    color: var(--c-text) !important;
+    margin: 0 !important;
+}
+
+.top-line-actions {
+    display: flex !important;
+    flex-direction: row-reverse !important;
+    align-items: center !important;
+    gap: 8px !important;
+    flex: 0 0 auto !important;
+}
+
+/* --- Compact 36px Icon Buttons --- */
+.logout-button,
+.login-button,
+.admin-button,
+.open-settings,
+.host-add,
+.user-button {
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
+    min-height: 36px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background-color: var(--c-btn-ghost) !important;
+    background-size: 18px 18px !important;
+    background-position: center !important;
+    background-repeat: no-repeat !important;
+    border: 1px solid var(--c-border) !important;
+    border-radius: 8px !important;
+    box-shadow: none !important;
+    transform: none !important;
+    filter: var(--c-icon-filter) !important;
+    transition: background-color 0.15s ease, border-color 0.15s ease !important;
+}
+
+.logout-button:hover,
+.login-button:hover,
+.admin-button:hover,
+.open-settings:hover,
+.host-add:hover,
+.user-button:hover {
+    background-color: var(--c-btn-ghost-hover) !important;
+    border-color: var(--c-border-strong) !important;
+    box-shadow: none !important;
+    transform: none !important;
+}
+
+.logout-button:hover {
+    background-color: rgba(239, 68, 68, 0.16) !important;
+    border-color: rgba(239, 68, 68, 0.45) !important;
+}
+
+/* Theme Toggle Pill */
+#c-theme-toggle {
+    height: 36px !important;
+    padding: 0 12px !important;
+    margin: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+    background: var(--c-btn-ghost) !important;
+    border: 1px solid var(--c-border) !important;
+    border-radius: 8px !important;
+    color: var(--c-text) !important;
+    font-family: var(--c-font) !important;
+    font-size: 0.84rem !important;
+    font-weight: 600 !important;
+    white-space: nowrap !important;
+    cursor: pointer !important;
+    box-shadow: none !important;
+    transform: none !important;
+    transition: background-color 0.15s ease, border-color 0.15s ease !important;
+}
+
+#c-theme-toggle:hover {
+    background: var(--c-btn-ghost-hover) !important;
+    border-color: var(--c-border-strong) !important;
+}
+
+/* --- Actions Bar & Text Buttons (Back / Save Role Defaults) --- */
+.actions-list {
+    position: static !important;
+    height: auto !important;
+    max-width: 1120px !important;
+    margin: 16px auto 0 !important;
+    padding: 0 24px !important;
+    display: flex !important;
+    flex-direction: row !important;
+    justify-content: flex-start !important;
+    align-items: center !important;
+    gap: 10px !important;
+    box-sizing: border-box !important;
+}
+
+.actions-list .button-fit-content {
+    width: auto !important;
+    min-width: 0 !important;
+    height: 36px !important;
+    padding: 0 14px !important;
+    margin: 0 !important;
+    text-indent: 0 !important;
+    overflow: visible !important;
+    background-image: none !important;
+    white-space: nowrap !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    background-color: var(--c-surface) !important;
+    border: 1px solid var(--c-border) !important;
+    border-radius: 8px !important;
+    color: var(--c-text) !important;
+    font-family: var(--c-font) !important;
+    font-size: 0.875rem !important;
+    font-weight: 600 !important;
+    box-shadow: var(--c-shadow) !important;
+    transform: none !important;
+}
+
+.actions-list .button-fit-content:hover {
+    background-color: var(--c-btn-ghost-hover) !important;
+    border-color: var(--c-border-strong) !important;
+}
+
+.actions-list .button-fit-content[data-variant="save-button"] {
+    background-color: var(--c-accent) !important;
+    border-color: var(--c-accent) !important;
+    color: #ffffff !important;
+}
+
+.actions-list .button-fit-content[data-variant="save-button"]:hover {
+    background-color: var(--c-accent-hover) !important;
+    border-color: var(--c-accent-hover) !important;
+}
+
+/* --- Standard Action Buttons --- */
+button:not(.logout-button):not(.login-button):not(.admin-button):not(.open-settings):not(.host-add):not(.user-button):not(.sidebar-button):not(.stream-keyboard-simulated-key):not(.c-preset-btn):not(.c-hud-btn):not(.toast-close):not(.host-action-button):not(#c-theme-toggle):not(.button-fit-content) {
+    background: var(--c-accent) !important;
+    background-color: var(--c-accent) !important;
+    border: 1px solid transparent !important;
+    border-radius: 8px !important;
+    color: #ffffff !important;
+    font-family: var(--c-font) !important;
+    font-size: 0.88rem !important;
+    font-weight: 600 !important;
+    padding: 8px 16px !important;
+    margin: 4px !important;
+    box-shadow: none !important;
+    transform: none !important;
+    transition: background-color 0.15s ease !important;
+}
+
+button:not(.logout-button):not(.login-button):not(.admin-button):not(.open-settings):not(.host-add):not(.user-button):not(.sidebar-button):not(.stream-keyboard-simulated-key):not(.c-preset-btn):not(.c-hud-btn):not(.toast-close):not(.host-action-button):not(#c-theme-toggle):not(.button-fit-content):hover:not(:disabled) {
+    background: var(--c-accent-hover) !important;
+    background-color: var(--c-accent-hover) !important;
+    box-shadow: none !important;
+    transform: none !important;
+}
+
+button:disabled {
+    background: var(--c-switch-bg) !important;
+    border-color: transparent !important;
+    color: var(--c-text-muted) !important;
+    cursor: not-allowed !important;
+}
+
+/* --- Form Inputs, Selects, Sliders & Enterprise Toggle Switches --- */
+.textlike,
+textarea,
+select,
+.select-polyfill-display,
+input[type="text"],
+input[type="password"],
+input[type="number"],
+.host-search {
+    background: var(--c-input) !important;
+    background-color: var(--c-input) !important;
+    border: 1px solid var(--c-border-strong) !important;
+    border-radius: 8px !important;
+    padding: 7px 11px !important;
+    font-family: var(--c-font) !important;
+    font-size: 0.9rem !important;
+    color: var(--c-text) !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    box-sizing: border-box !important;
+}
+
+.textlike:hover,
+textarea:hover:enabled,
+select:hover:enabled,
+.select-polyfill-display:hover,
+input[type="text"]:hover:enabled,
+input[type="password"]:hover:enabled,
+input[type="number"]:hover:enabled,
+input[type="text"]:focus,
+input[type="password"]:focus,
+input[type="number"]:focus,
+select:focus,
+textarea:focus,
+.host-search:focus {
+    background-color: var(--c-surface) !important;
+    border-color: var(--c-accent) !important;
+    box-shadow: 0 0 0 3px var(--c-accent-soft) !important;
+    outline: none !important;
+}
+
+select option {
+    background-color: var(--c-surface) !important;
+    color: var(--c-text) !important;
+}
+
+/* iOS / shadcn-ui Toggle Switch */
+input[type="checkbox"] {
+    appearance: none !important;
+    -webkit-appearance: none !important;
+    width: 42px !important;
+    height: 24px !important;
+    min-width: 42px !important;
+    border-radius: 999px !important;
+    background: var(--c-switch-bg) !important;
+    border: 1px solid var(--c-border-strong) !important;
+    position: relative !important;
+    cursor: pointer !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+    flex-shrink: 0 !important;
+    transition: background-color 0.18s ease, border-color 0.18s ease !important;
+}
+
+input[type="checkbox"]::after {
+    content: "" !important;
+    position: absolute !important;
+    top: 2px !important;
+    left: 2px !important;
+    width: 18px !important;
+    height: 18px !important;
+    border-radius: 50% !important;
+    background: #ffffff !important;
+    opacity: 1 !important;
+    transform: translateX(0) !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3) !important;
+    transition: transform 0.18s ease !important;
+}
+
+input[type="checkbox"]:checked {
+    background: var(--c-accent) !important;
+    border-color: var(--c-accent) !important;
+    box-shadow: none !important;
+}
+
+input[type="checkbox"]:checked::after {
+    transform: translateX(18px) !important;
+    opacity: 1 !important;
+}
+
+input[type="checkbox"]:disabled {
+    opacity: 0.45 !important;
+    cursor: not-allowed !important;
+}
+
+input[type="range"] {
+    accent-color: var(--c-accent) !important;
+    height: 6px !important;
+    margin: 0 4px !important;
+}
+
+/* --- Enterprise 2-Column Settings Card --- */
+.settings {
+    max-width: 820px !important;
+    margin: 16px auto 48px !important;
+    padding: 24px 28px !important;
+    background: var(--c-surface) !important;
+    border: 1px solid var(--c-border) !important;
+    border-radius: 14px !important;
+    box-shadow: var(--c-shadow) !important;
+    color: var(--c-text) !important;
+    box-sizing: border-box !important;
+}
+
+.settings > h3 {
+    font-size: 0.76rem !important;
+    font-weight: 700 !important;
+    text-transform: uppercase !important;
+    letter-spacing: 0.08em !important;
+    color: var(--c-text-muted) !important;
+    margin: 26px 0 6px !important;
+    padding-bottom: 8px !important;
+    border-bottom: 1px solid var(--c-border) !important;
+}
+
+.settings > h3:first-child {
+    margin-top: 4px !important;
+}
+
+.settings > div {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    flex-wrap: wrap !important;
+    gap: 12px 16px !important;
+    min-height: 50px !important;
+    padding: 10px 4px !important;
+    border-bottom: 1px solid var(--c-border) !important;
+}
+
+.settings > div:last-child {
+    border-bottom: none !important;
+}
+
+.settings > div > label {
+    font-size: 0.92rem !important;
+    font-weight: 500 !important;
+    color: var(--c-text) !important;
+    margin-right: auto !important;
+}
+
+.settings > div > input[type="number"] {
+    width: 108px !important;
+    max-width: 108px !important;
+    text-align: right !important;
+    margin: 0 !important;
+}
+
+.settings > div > input[type="range"] {
+    width: 180px !important;
+}
+
+.settings > div > select,
+.settings > div > .select-polyfill-wrapper {
+    width: 210px !important;
+    max-width: 210px !important;
+    margin: 0 !important;
+}
+
+/* --- Home Quick Preset Bar --- */
+#custom-preset-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    max-width: 1120px;
+    width: calc(100% - 48px);
+    margin: 16px auto 0;
+    padding: 10px 14px;
+    background: var(--c-surface);
+    border: 1px solid var(--c-border);
+    border-radius: 12px;
+    box-shadow: var(--c-shadow);
+    box-sizing: border-box;
+}
+
+#custom-preset-bar .c-preset-label {
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--c-text-muted) !important;
+    margin-right: 4px;
+    white-space: nowrap;
+}
+
+#custom-preset-bar .c-preset-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: center;
+    background: var(--c-surface-2);
+    padding: 4px;
+    border-radius: 9px;
+    border: 1px solid var(--c-border);
+}
+
+#custom-preset-bar .c-preset-btn {
+    background: transparent !important;
+    border: 1px solid transparent !important;
+    border-radius: 7px !important;
+    color: var(--c-text-muted) !important;
+    font-family: var(--c-font) !important;
+    font-size: 0.84rem !important;
+    font-weight: 600 !important;
+    padding: 6px 12px !important;
+    margin: 0 !important;
+    cursor: pointer !important;
+    box-shadow: none !important;
+    transform: none !important;
+    transition: background-color 0.15s ease, color 0.15s ease !important;
+}
+
+#custom-preset-bar .c-preset-btn:hover {
+    color: var(--c-text) !important;
+    background: var(--c-btn-ghost-hover) !important;
+}
+
+#custom-preset-bar .c-preset-btn.preset-active {
+    background: var(--c-accent) !important;
+    color: #ffffff !important;
+    box-shadow: 0 1px 4px rgba(37, 99, 235, 0.35) !important;
+}
+
+#custom-preset-bar .c-preset-hint {
+    margin-left: auto;
+    font-size: 0.78rem;
+    color: var(--c-text-muted) !important;
+    white-space: nowrap;
+}
+
+/* --- Host Grid & Cards --- */
+.host-list {
+    display: grid !important;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)) !important;
+    gap: 16px !important;
+    max-width: 1120px !important;
+    margin: 16px auto !important;
+    padding: 0 24px !important;
+    box-sizing: border-box !important;
+}
+
+.host-element {
+    margin: 0 !important;
+    padding: 20px 16px !important;
+    min-width: 0 !important;
+    background: var(--c-surface) !important;
+    border: 1px solid var(--c-border) !important;
+    border-radius: 12px !important;
+    box-shadow: var(--c-shadow) !important;
+    transition: transform 0.15s ease, border-color 0.15s ease, background-color 0.15s ease !important;
+}
+
+.host-element:hover {
+    background: var(--c-surface-hover) !important;
+    border-color: var(--c-accent) !important;
+    box-shadow: var(--c-shadow) !important;
+    transform: translateY(-2px) !important;
+}
+
+.host-element > div {
+    padding: 0 !important;
+    gap: 10px !important;
+}
+
+.host-image {
+    width: 56px !important;
+    height: 56px !important;
+    object-fit: contain !important;
+    border-radius: 8px !important;
+    filter: var(--c-icon-filter) !important;
+    box-shadow: none !important;
+    transform: none !important;
+}
+
+.host-image-overlay {
+    filter: var(--c-icon-filter) !important;
+}
+
+.host-element:hover .host-image {
+    transform: none !important;
+    box-shadow: none !important;
+}
+
+.host-name {
+    font-size: 0.98rem !important;
+    font-weight: 600 !important;
+    color: var(--c-text) !important;
+    letter-spacing: 0 !important;
+    margin: 2px 0 0 !important;
+}
+
+.host-action-button {
+    width: 26px !important;
+    height: 26px !important;
+    background: var(--c-btn-ghost) !important;
+    border: 1px solid var(--c-border) !important;
+    color: var(--c-text) !important;
+    box-shadow: none !important;
+}
+
+/* --- App Grid & Cards --- */
+.app-list {
+    display: grid !important;
+    grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)) !important;
+    gap: 16px !important;
+    max-width: 1120px !important;
+    margin: 16px auto !important;
+    padding: 0 24px !important;
+    box-sizing: border-box !important;
+}
+
+.app-element {
+    max-width: none !important;
+    background: var(--c-surface) !important;
+    border: 1px solid var(--c-border) !important;
+    border-radius: 12px !important;
+    overflow: hidden !important;
+    box-shadow: var(--c-shadow) !important;
+    transition: transform 0.15s ease, border-color 0.15s ease, background-color 0.15s ease !important;
+}
+
+.app-element:hover {
+    background: var(--c-surface-hover) !important;
+    border-color: var(--c-accent) !important;
+    transform: translateY(-2px) !important;
+}
+
+.app-element > div {
+    margin: 0 !important;
+    padding: 12px !important;
+    gap: 8px !important;
+}
+
+.app-image {
+    width: 100% !important;
+    height: auto !important;
+    aspect-ratio: 200 / 266 !important;
+    object-fit: cover !important;
+    border-radius: 8px !important;
+}
+
+.app-active .app-image {
+    border: 2px solid var(--c-accent) !important;
+    box-shadow: none !important;
+}
+
+/* --- Modals, Context Menu, Sidebar & Admin --- */
+.modal-background {
+    background-color: rgba(15, 23, 42, 0.55) !important;
+    backdrop-filter: blur(6px) !important;
+}
+
+.modal-content {
+    max-width: 440px !important;
+    width: 92% !important;
+    margin: 8vh auto !important;
+    background: var(--c-surface) !important;
+    border: 1px solid var(--c-border) !important;
+    border-radius: 14px !important;
+    color: var(--c-text) !important;
+    box-shadow: var(--c-shadow-lg) !important;
+    padding: 24px !important;
+    box-sizing: border-box !important;
+}
+
+.modal-content .input-div {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 6px !important;
+    margin-bottom: 14px !important;
+}
+
+.modal-content .input-div label {
+    font-size: 0.85rem !important;
+    font-weight: 600 !important;
+    color: var(--c-text-muted) !important;
+}
+
+.modal-content input[type="text"],
+.modal-content input[type="password"],
+.modal-content input[type="number"],
+.modal-content select {
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 !important;
+}
+
+.context-menu-background {
+    background: var(--c-surface) !important;
+    border: 1px solid var(--c-border) !important;
+    border-radius: 10px !important;
+    padding: 6px !important;
+    box-shadow: var(--c-shadow-lg) !important;
+}
+
+.context-menu-list {
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+.context-menu-element {
+    color: var(--c-text) !important;
+    border-radius: 7px !important;
+    padding: 8px 12px !important;
+    font-size: 0.9rem !important;
+    font-weight: 500 !important;
+    border-left: none !important;
+    transform: none !important;
+}
+
+.context-menu-element:hover {
+    background: var(--c-btn-ghost-hover) !important;
+    border-left: none !important;
+    padding-left: 12px !important;
+    transform: none !important;
+}
+
+.context-menu-element-red {
+    color: #ef4444 !important;
+}
+
+.context-menu-element-red:hover {
+    background: rgba(239, 68, 68, 0.14) !important;
+}
+
+.sidebar-content {
+    background: rgba(18, 18, 22, 0.94) !important;
+    backdrop-filter: blur(12px) !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    border-radius: 12px !important;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65) !important;
+}
+
+.sidebar-button {
+    background: rgba(18, 18, 22, 0.9) !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    border-radius: 8px !important;
+    box-shadow: none !important;
+}
+
+.admin-panel-users,
+.admin-panel-roles {
+    max-width: 1120px !important;
+    margin: 16px auto !important;
+    padding: 0 24px !important;
+    gap: 20px !important;
+    box-sizing: border-box !important;
+}
+
+.user-panel,
+.role-panel {
+    background: var(--c-surface) !important;
+    border: 1px solid var(--c-border) !important;
+    border-radius: 12px !important;
+    padding: 12px !important;
+    box-shadow: var(--c-shadow) !important;
+}
+
+.user-element:hover,
+.role-element:hover {
+    background: var(--c-btn-ghost-hover) !important;
+}
+
+#custom-toast {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    z-index: 100000;
+    background: var(--c-surface);
+    border: 1px solid var(--c-accent);
+    border-radius: 10px;
+    color: var(--c-text);
+    font-family: var(--c-font);
+    font-size: 0.88rem;
+    font-weight: 500;
+    padding: 10px 14px;
+    box-shadow: var(--c-shadow-lg);
+    opacity: 0;
+    transform: translateY(8px);
+    pointer-events: none;
+    transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+#custom-toast.show {
+    opacity: 1;
+    transform: translateY(0);
+}
+
+/* --- Stream Live Telemetry HUD (always dark translucent over video) --- */
+#custom-hud {
+    position: fixed;
+    top: 10px;
+    right: 12px;
+    z-index: 99999;
+    background: rgba(9, 9, 11, 0.86);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 10px;
+    color: #f8fafc;
+    font-family: "Cascadia Mono", "Consolas", "SFMono-Regular", monospace;
+    font-size: 12px;
+    line-height: 1.45;
+    padding: 6px 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+    user-select: none;
+    -webkit-user-select: none;
+    pointer-events: auto;
+    max-width: min(360px, calc(100vw - 24px));
+}
+
+#custom-hud.hud-hidden {
+    display: none;
+}
+
+#custom-hud .c-hud-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+}
+
+#custom-hud .c-hud-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: #94a3b8;
+}
+
+#custom-hud .c-hud-dot.good {
+    background: #22c55e;
+    box-shadow: 0 0 8px rgba(34, 197, 94, 0.7);
+}
+
+#custom-hud .c-hud-dot.warn {
+    background: #eab308;
+    box-shadow: 0 0 8px rgba(234, 179, 8, 0.7);
+}
+
+#custom-hud .c-hud-dot.bad {
+    background: #ef4444;
+    box-shadow: 0 0 8px rgba(239, 68, 68, 0.7);
+}
+
+#custom-hud .c-hud-summary {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 600;
+}
+
+#custom-hud .c-hud-btn {
+    background: rgba(255, 255, 255, 0.08) !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    border-radius: 5px !important;
+    color: #f8fafc !important;
+    font-family: var(--c-font) !important;
+    font-size: 11px !important;
+    line-height: 1 !important;
+    padding: 3px 6px !important;
+    margin: 0 0 0 auto !important;
+    cursor: pointer !important;
+    box-shadow: none !important;
+    transform: none !important;
+}
+
+#custom-hud .c-hud-btn:hover {
+    background: rgba(59, 130, 246, 0.28) !important;
+    border-color: #60a5fa !important;
+}
+
+#custom-hud .c-hud-details {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+#custom-hud:not(.hud-expanded) .c-hud-details {
+    display: none;
+}
+
+#custom-hud .c-hud-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+#custom-hud .c-hud-k {
+    color: #94a3b8;
+}
+
+#custom-hud .c-hud-v {
+    color: #f8fafc;
+    font-weight: 600;
+    text-align: right;
+}
+
+#custom-hud .c-hud-v.accent {
+    color: #38bdf8;
+}
+
+#custom-hud .c-hud-foot {
+    margin-top: 3px;
+    font-size: 10.5px;
+    color: #94a3b8;
+    text-align: right;
+}

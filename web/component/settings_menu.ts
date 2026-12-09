@@ -38,7 +38,7 @@ export type Settings = {
 }
 
 export type StreamCodec = "h264" | "auto" | "h265" | "av1"
-export type TransportType = "auto" | "webrtc" | "websocket"
+export type TransportType = "auto" | "webtransport" | "webrtc" | "websocket"
 
 import DEFAULT_SETTINGS from "../default_settings"
 
@@ -57,6 +57,12 @@ function deepClone<T>(value: T): T {
 }
 function deepMerge(target: any, source: any) {
     for (const key in source) {
+        if (!Object.prototype.hasOwnProperty.call(source, key)) {
+            continue
+        }
+        if (key === "__proto__" || key === "constructor" || key === "prototype") {
+            continue
+        }
         const sourceVal = source[key]
         const targetVal = target[key]
 
@@ -127,7 +133,7 @@ function makeSettingsValid(permissions: StreamPermissions, settings: Settings) {
         settings.hdr = false
     }
 
-    if (!permissions.allow_transport_webrtc && settings.dataTransport == "webrtc") {
+    if (!permissions.allow_transport_webrtc && (settings.dataTransport == "webrtc" || settings.dataTransport == "webtransport")) {
         settings.dataTransport = "auto"
     }
     if (!permissions.allow_transport_websockets && settings.dataTransport == "websocket") {
@@ -239,7 +245,7 @@ export class StreamSettingsComponent implements Component {
             step: "100",
             numberSlider: {
                 range_min: Math.min(this.permissions.maximum_bitrate_kbps ?? 1000, 1000),
-                range_max: this.permissions.maximum_bitrate_kbps ?? 10000,
+                range_max: this.permissions.maximum_bitrate_kbps ?? 100000,
             }
         })
         this.bitrate.addChangeListener(this.onSettingsChange.bind(this))
@@ -475,6 +481,7 @@ export class StreamSettingsComponent implements Component {
         ]
         if (this.permissions.allow_transport_webrtc) {
             allowedDataTransport.push(
+                { value: "webtransport", name: i.webTransport },
                 { value: "webrtc", name: "WebRTC" },
             )
         }

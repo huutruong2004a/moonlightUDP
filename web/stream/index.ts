@@ -10,6 +10,7 @@ import { gatherPipeInfo, Pipe, Pipeline, pipelineToString, pipeName } from "./pi
 import { StreamStats } from "./stats"
 import { Transport, TransportAudioType, TransportConnectData, TransportOptions, TransportShutdown, TransportVideoType } from "./transport/index"
 import { WebSocketTransport } from "./transport/web_socket"
+import { WebTransportTransport } from "./transport/web_transport"
 import { WebRTCTransport } from "./transport/webrtc"
 import { allVideoCodecs, andVideoCodecs, emptyVideoCodecs, hasAnyCodec } from "./video"
 import { VideoRenderer, VideoRendererSetup } from "./video/index"
@@ -62,22 +63,27 @@ export function getStreamerSize(settings: Settings, viewerScreenSize: [number, n
 }
 
 function getVideoCodecHint(settings: Settings): VideoFormats {
-    let videoCodecHint = emptyVideoCodecs()
+    const videoCodecHint = emptyVideoCodecs()
     if (settings.videoCodec == "h264") {
         videoCodecHint.h264 = true
-        videoCodecHint.h264High8444 = true
     } else if (settings.videoCodec == "h265") {
         videoCodecHint.h265 = true
-        videoCodecHint.h265Main10 = true
-        videoCodecHint.h265Rext8444 = true
-        videoCodecHint.h265Rext10444 = true
+        if (settings.hdr) {
+            videoCodecHint.h265Main10 = true
+        }
     } else if (settings.videoCodec == "av1") {
         videoCodecHint.av1Main8 = true
-        videoCodecHint.av1Main10 = true
-        videoCodecHint.av1High8444 = true
-        videoCodecHint.av1High10444 = true
+        if (settings.hdr) {
+            videoCodecHint.av1Main10 = true
+        }
     } else if (settings.videoCodec == "auto") {
-        videoCodecHint = allVideoCodecs()
+        videoCodecHint.h264 = true
+        videoCodecHint.h265 = true
+        videoCodecHint.av1Main8 = true
+        if (settings.hdr) {
+            videoCodecHint.h265Main10 = true
+            videoCodecHint.av1Main10 = true
+        }
     }
 
     if (isFirefox()) {
@@ -92,6 +98,7 @@ function isFirefox(): boolean {
     return navigator.userAgent.includes("Firefox/")
 }
 
+const WEBTRANSPORT_CONNECT_TIMEOUT_MS = 4000
 const WEBRTC_CONNECT_TIMEOUT_MS = 15000
 const FALLBACK_RECONNECT_DELAY_MS = 500
 
@@ -170,12 +177,19 @@ export class Stream implements Component {
 
         let shutdownReason: TransportShutdown | null = null
         if (desiredTransport == "auto") {
-            shutdownReason = await this.tryWebRTCTransport()
+            shutdownReason = await this.tryWebTransportTransport()
+
+            if (shutdownReason == "failednoconnect" || shutdownReason == null) {
+                this.debugLog("WebTransport unavailable or failed. Falling back to WebRTC.", { type: "ifErrorDescription" })
+                shutdownReason = await this.tryWebRTCTransport()
+            }
 
             if (shutdownReason == "failednoconnect") {
                 this.debugLog("Failed to establish WebRTC connection. Falling back to Web Socket transport.", { type: "ifErrorDescription" })
                 shutdownReason = await this.tryWebSocketTransport()
             }
+        } else if (desiredTransport == "webtransport") {
+            shutdownReason = await this.tryWebTransportTransport()
         } else if (desiredTransport == "webrtc") {
             shutdownReason = await this.tryWebRTCTransport()
         } else if (desiredTransport == "websocket") {
@@ -228,6 +242,65 @@ export class Stream implements Component {
             supportedCodecs: dataCodecs,
             preferredCodecs: codecHint,
         }
+    }
+
+    private async tryWebTransportTransport(): Promise<TransportShutdown> {
+        if (!this.permissions.allow_transport_webrtc) {
+            this.debugLog("Not trying WebTransport because permissions disallow it")
+            return "failednoconnect"
+        }
+        if (typeof WebTransport !== "function") {
+            this.debugLog("WebTransport API is not supported by this browser")
+            return "failednoconnect"
+        }
+
+        this.debugLog("Trying WebTransport QUIC transport")
+
+        const options = await this.createTransportOptions()
+        if (!options) {
+            return "failednoconnect"
+        }
+
+        const transport = new WebTransportTransport(this.api, this.logger)
+        transport.controlStream.onreceive = this.boundReceivePacket
+
+        const onConnect = new Promise<TransportConnectData>(resolve => {
+            transport.onconnect = resolve
+        })
+        const onClose = new Promise<TransportShutdown>(resolve => {
+            transport.onclose = resolve
+        })
+
+        try {
+            await transport.startStream(options, WEBTRANSPORT_CONNECT_TIMEOUT_MS)
+        } catch (error) {
+            this.debugLog(`failed to connect using webtransport because ${error}`)
+            await transport.close()
+            return "failednoconnect"
+        }
+
+        this.setTransport(transport)
+
+        const connectData = await Promise.race([
+            onConnect,
+            onClose,
+        ])
+
+        if (typeof connectData == "string") {
+            this.debugLog(`webtransport connection failed: ${connectData}`)
+            await transport.close()
+            return connectData
+        }
+
+        try {
+            await this.onConnect(connectData)
+        } catch (err) {
+            this.debugLog(`webtransport pipeline failed: ${err}`)
+            await transport.close()
+            return "failednoconnect"
+        }
+
+        return await onClose
     }
 
     private async tryWebRTCTransport(): Promise<TransportShutdown> {
@@ -304,7 +377,13 @@ export class Stream implements Component {
         }
 
         // -- Connection successful
-        await this.onConnect(connectData)
+        try {
+            await this.onConnect(connectData)
+        } catch (err) {
+            this.debugLog(`webrtc pipeline failed: ${err}`)
+            await transport.close()
+            return "failednoconnect"
+        }
 
         return await onClose
     }
@@ -351,7 +430,13 @@ export class Stream implements Component {
         }
 
         // -- Connection successful
-        this.onConnect(connectData)
+        try {
+            await this.onConnect(connectData)
+        } catch (err) {
+            this.debugLog(`webrtc pipeline failed: ${err}`)
+            await transport.close()
+            return "failednoconnect"
+        }
 
         return await onClose
     }

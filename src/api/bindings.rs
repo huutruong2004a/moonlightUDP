@@ -455,6 +455,15 @@ pub struct WebSocketStreamRequest {
     pub preferred_codecs: u32,
 }
 
+#[derive(Serialize, Deserialize, Debug, TS, Clone)]
+#[ts(export, export_to = EXPORT_PATH)]
+pub struct WebTransportTicketResponse {
+    pub enabled: bool,
+    pub port: Option<u16>,
+    pub host: Option<String>,
+    pub ticket: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Debug, TS)]
 #[ts(export, export_to = EXPORT_PATH)]
 pub enum WebSocketClientboundMessage {

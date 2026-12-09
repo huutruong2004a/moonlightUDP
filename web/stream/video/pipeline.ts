@@ -148,30 +148,6 @@ async function allSelectedVideoPipelines(settings: VideoPipelineOptions, logger?
         pipelines = PIPELINES
     }
 
-    // Forced renderer
-    if (settings.forceVideoElementRenderer) {
-        logger?.debug("Forcing Video Element Renderer")
-
-        // H264 is assumed universal, if we don't currently support something force it!
-        if (!hasAnyCodec(settings.supportedVideoCodecs)) {
-            logger?.debug("No codec currently found. Setting H264 as supported even though the browser says it is not supported")
-
-            settings.supportedVideoCodecs.h264 = true
-        }
-
-        return [{ pipes: [], output: VideoElementRenderer }]
-    }
-
-    if (settings.canvasRenderer) {
-        logger?.debug("Forcing canvas renderer")
-
-        pipelines = FORCE_CANVAS_PIPELINES
-    } else {
-        logger?.debug("Selecting pipeline automatically")
-
-        pipelines = PIPELINES
-    }
-
     const outputPipelines = []
 
     for (const pipeline of pipelines) {
@@ -209,7 +185,7 @@ export async function querySupportedDataVideoCodecs(settings: VideoPipelineOptio
         }
     }
 
-    return supportedCodecs
+    return andVideoCodecs(supportedCodecs, settings.supportedVideoCodecs)
 }
 
 export async function selectVideoPipeline(type: string, settings: VideoPipelineOptions, logger?: Logger): Promise<Pipeline | null> {

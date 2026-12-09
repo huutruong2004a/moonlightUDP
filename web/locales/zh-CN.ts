@@ -82,6 +82,7 @@ export const zhCN: Translations = {
         language: "语言",
         dataTransport: "传输方式",
         auto: "自动",
+        webTransport: "WebTransport QUIC（极低延迟）",
         webSocket: "WebSocket",
         enterFullscreenOnStreamStart: "首次操作串流时进入全屏",
         saveRoleDefaults: "保存为当前角色默认设置",

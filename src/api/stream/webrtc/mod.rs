@@ -5,7 +5,7 @@ use crate::api::stream::webrtc::forward_interceptor::RtcpForwarderInterceptor;
 use crate::api::stream::webrtc::microphone::MicChannel;
 use crate::api::stream::webrtc::stream::webrtc_loop;
 use crate::api::stream::webrtc::video::{VideoChannel, video_rtcp_feedback};
-use crate::config::PortRange;
+use crate::config::{PortRange, WebRtcNat1To1IceCandidateType};
 use actix_web::HttpRequest;
 use actix_web::body::{BoxBody, MessageBody};
 use actix_web::dev::{ServiceRequest, ServiceResponse};
@@ -280,7 +280,7 @@ pub async fn webrtc_post(
         return Err(AppError::Forbidden);
     }
 
-    debug!(req = ?req, session_description = ?session_description, "webrtc request");
+    debug!(peer = ?req.peer_addr(), "webrtc request");
 
     let offer_sdp = Session::parse(session_description.as_bytes())?;
     let session = WebRTCSessionOffer::from_sdp(&offer_sdp)?;
@@ -490,12 +490,16 @@ pub async fn webrtc_post(
     // -- Get and Apply Permissions
     let permissions = user.role().await?.permissions().await?;
     apply_role_restrictions(&permissions, &mut settings);
+    if settings.supported_video_formats.is_empty() {
+        return Err(AppError::WebRtcClientCodecNotSupported);
+    }
 
     // Adjust settings
     let server_version = host.version().await?;
     let gfe_version = host.gfe_version().await?;
     let server_codec_mode_support = host.server_codec_mode_support().await?;
     settings.adjust_for_server(server_version, &gfe_version, server_codec_mode_support)?;
+    settings.fps_x100 = settings.fps.saturating_mul(100);
 
     // Generate key and iv
     let aes_key = AesKey::new_random(&RustCryptoBackend)?;
@@ -644,6 +648,15 @@ pub async fn webrtc_post(
         microphone: host_features.microphone,
     };
     additional_answer.apply(&mut answer_sdp);
+
+    if let Some(mapping) = app.config().webrtc.nat_1to1.as_ref() {
+        apply_nat_1to1_candidates(
+            &mut answer_sdp,
+            &mapping.ips,
+            mapping.ice_candidate_type,
+            port,
+        );
+    }
 
     let mut answer = Vec::new();
     answer_sdp
@@ -800,4 +813,163 @@ pub async fn webrtc_delete(
     Ok(HttpResponse::Ok()
         .finish()
         .set_body(BoxBody::new("stream not found")))
+}
+
+/// Ensures configured `nat_1to1` public IPs appear as SDP ICE candidates
+/// on ICE-enabled media sections (workaround for `rtc` 0.21 dropping `nat_1to1` when
+/// bound with `with_udp_addrs`) and removes unusable APIPA (`169.254.x.x`) candidates.
+pub(crate) fn apply_nat_1to1_candidates(
+    answer_sdp: &mut Session,
+    nat_ips: &[String],
+    candidate_type: WebRtcNat1To1IceCandidateType,
+    bound_port: u16,
+) {
+    use moonlight_common::webrtc::sdp::Attribute;
+    use std::net::IpAddr;
+
+    if nat_ips.is_empty() {
+        return;
+    }
+
+    let type_str = match candidate_type {
+        WebRtcNat1To1IceCandidateType::Host => "host",
+        WebRtcNat1To1IceCandidateType::Srflx => "srflx",
+    };
+
+    for media in &mut answer_sdp.medias {
+        let has_ice = media
+            .attributes
+            .iter()
+            .any(|attr| attr.attribute == "ice-ufrag" || attr.attribute == "candidate");
+        if !has_ice {
+            continue;
+        }
+
+        // Strip link-local APIPA candidates by exact candidate IP field (index 4)
+        media.attributes.retain(|attr| {
+            if attr.attribute != "candidate" {
+                return true;
+            }
+            let Some(val) = attr.value.as_deref() else {
+                return true;
+            };
+            let ip_field = val.split_whitespace().nth(4);
+            !ip_field.is_some_and(|ip| ip.starts_with("169.254."))
+        });
+
+        let effective_port = if bound_port > 0 {
+            bound_port
+        } else {
+            media
+                .attributes
+                .iter()
+                .filter(|attr| attr.attribute == "candidate")
+                .filter_map(|attr| attr.value.as_deref())
+                .filter_map(|val| {
+                    let parts: Vec<&str> = val.split_whitespace().collect();
+                    if parts.len() >= 8 && parts[6] == "typ" && parts[7] == "host" {
+                        parts[5].parse::<u16>().ok()
+                    } else {
+                        None
+                    }
+                })
+                .next()
+                .unwrap_or(0)
+        };
+
+        if effective_port == 0 {
+            continue;
+        }
+
+        let end_idx = media
+            .attributes
+            .iter()
+            .position(|attr| attr.attribute == "end-of-candidates")
+            .unwrap_or(media.attributes.len());
+
+        let mut inserted = 0usize;
+        for (i, raw_ip) in nat_ips.iter().enumerate() {
+            let Ok(ip) = raw_ip.trim().parse::<IpAddr>() else {
+                warn!(ip = ?raw_ip, "ignoring invalid nat_1to1 IP address");
+                continue;
+            };
+
+            let ip_str = ip.to_string();
+            let already_present = media.attributes.iter().any(|attr| {
+                if attr.attribute != "candidate" {
+                    return false;
+                }
+                let Some(val) = attr.value.as_deref() else {
+                    return false;
+                };
+                let parts: Vec<&str> = val.split_whitespace().collect();
+                parts.len() >= 8
+                    && parts[4] == ip_str
+                    && parts[5].parse::<u16>().ok() == Some(effective_port)
+                    && parts[6] == "typ"
+                    && parts[7] == type_str
+            });
+            if already_present {
+                continue;
+            }
+
+            let candidate_val = match candidate_type {
+                WebRtcNat1To1IceCandidateType::Host => format!(
+                    "nat1to1_{i} 1 udp 2130706431 {ip_str} {effective_port} typ host"
+                ),
+                WebRtcNat1To1IceCandidateType::Srflx => format!(
+                    "nat1to1_{i} 1 udp 1694498815 {ip_str} {effective_port} typ srflx raddr 0.0.0.0 rport {effective_port}"
+                ),
+            };
+            media.attributes.insert(
+                end_idx + inserted,
+                Attribute {
+                    attribute: "candidate".to_string(),
+                    value: Some(candidate_val),
+                },
+            );
+            inserted += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::apply_nat_1to1_candidates;
+    use crate::config::WebRtcNat1To1IceCandidateType;
+    use moonlight_common::webrtc::sdp::Session;
+
+    #[test]
+    fn nat_1to1_injects_public_candidate_before_end_of_candidates_and_strips_apipa() {
+        let raw_sdp = "v=0\r\n\
+            o=- 1 1 IN IP4 127.0.0.1\r\n\
+            s=-\r\n\
+            t=0 0\r\n\
+            m=video 9 UDP/TLS/RTP/SAVPF 96\r\n\
+            a=ice-ufrag:test\r\n\
+            a=candidate:1 1 udp 2130706431 192.168.1.70 50000 typ host\r\n\
+            a=candidate:2 1 udp 2130706431 169.254.83.107 50000 typ host\r\n\
+            a=end-of-candidates\r\n";
+        let mut session = Session::parse(raw_sdp.as_bytes()).unwrap();
+
+        apply_nat_1to1_candidates(
+            &mut session,
+            &["203.0.113.10".to_string(), "invalid\r\nline".to_string()],
+            WebRtcNat1To1IceCandidateType::Host,
+            50000,
+        );
+
+        let mut out = Vec::new();
+        session.write(&mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+
+        assert!(text.contains("203.0.113.10 50000 typ host"));
+        assert!(text.contains("192.168.1.70 50000 typ host"));
+        assert!(!text.contains("169.254.83.107"));
+        assert!(!text.contains("invalid"));
+        let cand_pos = text.find("203.0.113.10 50000 typ host").unwrap();
+        let eoc_pos = text.find("a=end-of-candidates").unwrap();
+        assert!(cand_pos < eoc_pos);
+    }
 }

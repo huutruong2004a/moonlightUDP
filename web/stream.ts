@@ -184,6 +184,8 @@ class ViewerApp implements Component {
     private toggleFullscreenWithKeybind: boolean = false
 
     private hasShownFullscreenEscapeWarning = false
+    private hasPointerRawUpdate = "onpointerrawupdate" in window
+    private rawPointerActive = false
 
     constructor(api: Api, hostId: number, appId: number, bootstrapRole: DetailedRole, options?: Partial<Settings>) {
         this.api = api
@@ -243,8 +245,11 @@ class ViewerApp implements Component {
         // Configure stream
         this.previousMouseMode = this.inputConfig.mouseMode
 
-        const browserWidth = Math.max(document.documentElement.clientWidth || 0, window.innerWidth || 0)
-        const browserHeight = Math.max(document.documentElement.clientHeight || 0, window.innerHeight || 0)
+        const cssWidth = Math.max(document.documentElement.clientWidth || 0, window.innerWidth || 0)
+        const cssHeight = Math.max(document.documentElement.clientHeight || 0, window.innerHeight || 0)
+        const dpr = Math.max(1, window.devicePixelRatio || 1)
+        const browserWidth = Math.max(640, Math.floor(cssWidth * dpr) & ~1)
+        const browserHeight = Math.max(360, Math.floor(cssHeight * dpr) & ~1)
 
         this.autoEnterFullscreenOnStart = settings.enterFullscreenOnStreamStart
         this.toggleFullscreenWithKeybind = settings.toggleFullscreenWithKeybind
@@ -291,6 +296,9 @@ class ViewerApp implements Component {
         element.addEventListener("mousedown", this.onMouseButtonDown.bind(this), { passive: false })
         element.addEventListener("mouseup", this.onMouseButtonUp.bind(this), { passive: false })
         element.addEventListener("mousemove", this.onMouseMove.bind(this), { passive: false })
+        if (this.hasPointerRawUpdate) {
+            element.addEventListener("pointerrawupdate", this.onPointerRawUpdate.bind(this) as EventListener, { passive: false })
+        }
         element.addEventListener("wheel", this.onMouseWheel.bind(this), { passive: false })
         element.addEventListener("contextmenu", this.onContextMenu.bind(this), { passive: false })
 
@@ -515,6 +523,11 @@ class ViewerApp implements Component {
         event.stopPropagation()
     }
     onMouseMove(event: MouseEvent) {
+        if (this.rawPointerActive) {
+            event.preventDefault()
+            event.stopPropagation()
+            return
+        }
         if (this.pendingAutoFullscreenMouseGesture) {
             event.preventDefault()
             event.stopPropagation()
@@ -523,6 +536,28 @@ class ViewerApp implements Component {
 
         event.preventDefault()
         this.stream.getInput().onMouseMove(event, this.getStreamRect())
+
+        event.stopPropagation()
+    }
+    onPointerRawUpdate(event: PointerEvent) {
+        if (event.pointerType && event.pointerType !== "mouse") {
+            return
+        }
+        this.rawPointerActive = true
+        if (this.pendingAutoFullscreenMouseGesture) {
+            event.preventDefault()
+            event.stopPropagation()
+            return
+        }
+
+        event.preventDefault()
+        const rect = this.getStreamRect()
+        const input = this.stream.getInput()
+        const coalesced = typeof event.getCoalescedEvents === "function" ? event.getCoalescedEvents() : []
+        const events = coalesced.length > 0 ? coalesced : [event]
+        for (const e of events) {
+            input.onMouseMove(e, rect)
+        }
 
         event.stopPropagation()
     }

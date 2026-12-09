@@ -78,21 +78,17 @@ export class AudioDecoderPipe implements DataAudioPlayer {
         })
     }
 
-    private isFirstPacket = true
-
     decodeAndPlay(unit: AudioDecodeUnit): void {
-        if (this.errored) {
-            console.debug("Cannot submit audio decode unit because the stream errored")
+        if (this.errored || this.decoder.state !== "configured") {
             return
         }
 
         const chunk = new EncodedAudioChunk({
-            type: this.isFirstPacket ? "key" : "delta",
+            type: "key",
             data: unit.data,
             timestamp: unit.timestampMicroseconds,
             duration: unit.durationMicroseconds,
         })
-        this.isFirstPacket = false
 
         this.decoder.decode(chunk)
     }

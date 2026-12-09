@@ -172,6 +172,7 @@ class MainApp implements Component {
             getLocalStreamSettings(bootstrapRole.default_settings)
         )
         this.settings.addChangeListener(this.onSettingsChange.bind(this))
+        window.addEventListener("ml-external-settings-update", this.reloadSettingsFromStorage.bind(this))
 
         // Append default elements
         this.divElement.appendChild(this.topLine)
@@ -236,6 +237,33 @@ class MainApp implements Component {
         const hostId = event.component.getHostId()
 
         this.setCurrentDisplay("games", { hostId })
+    }
+
+    private reloadSettingsFromStorage() {
+        const wasSettingsVisible = this.currentDisplay == "settings"
+        if (wasSettingsVisible) {
+            this.settings?.unmount(this.divElement)
+        }
+
+        const permissions = this.role?.permissions ?? {
+            allow_add_hosts: true,
+            maximum_bitrate_kbps: null,
+            allow_codec_h264: true,
+            allow_codec_h265: true,
+            allow_codec_av1: true,
+            allow_hdr: true,
+            allow_transport_webrtc: true,
+            allow_transport_websockets: true,
+        }
+        const defaultSettings = this.role?.default_settings ?? globalDefaultSettings()
+        const refreshed = new StreamSettingsComponent(permissions, getLocalStreamSettings(defaultSettings))
+        refreshed.addChangeListener(this.onSettingsChange.bind(this))
+        this.settings = refreshed
+        setLocalStreamSettings(refreshed.getStreamSettings())
+
+        if (wasSettingsVisible) {
+            this.settings.mount(this.divElement)
+        }
     }
 
     private onSettingsChange() {

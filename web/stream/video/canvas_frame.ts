@@ -48,6 +48,11 @@ abstract class BaseCanvasFrameDrawPipe implements Pipe {
     }
 
     cleanup() {
+        if (this.animationFrameRequest != null) {
+            cancelAnimationFrame(this.animationFrameRequest)
+            this.animationFrameRequest = null
+        }
+
         if ("cleanup" in this.base && typeof this.base.cleanup == "function") {
             return this.base.cleanup(...arguments)
         }
@@ -114,10 +119,15 @@ export class CanvasFrameDrawPipe extends BaseCanvasFrameDrawPipe implements Fram
         const h = frame.displayHeight
         this.base.setCanvasSize(w, h)
 
-        context.clearRect(0, 0, w, h)
         context.drawImage(frame, 0, 0, w, h)
 
         this.base.commitFrame()
+    }
+
+    override cleanup() {
+        this.currentFrame?.close()
+        this.currentFrame = null
+        return super.cleanup()
     }
 }
 

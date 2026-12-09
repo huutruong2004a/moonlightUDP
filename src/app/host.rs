@@ -114,6 +114,12 @@ impl Host {
 
         Ok(host.owner)
     }
+
+    pub async fn address(&mut self) -> Result<String, AppError> {
+        let app = self.app.access()?;
+        let host = self.storage_host(&app).await?;
+        Ok(host.address)
+    }
     async fn owner_info(
         &self,
         user: &AuthenticatedUser,

@@ -18,11 +18,23 @@ pub struct Config {
     #[serde(default)]
     pub webrtc: WebRtcConfig,
     #[serde(default)]
+    pub webtransport: WebTransportConfig,
+    #[serde(default)]
     pub web_server: WebServerConfig,
     #[serde(default)]
     pub moonlight: MoonlightConfig,
     #[serde(default)]
     pub log: LogConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct WebTransportConfig {
+    #[serde(default)]
+    pub bind_address: Option<SocketAddr>,
+    #[serde(default)]
+    pub public_port: Option<u16>,
+    #[serde(default)]
+    pub public_host: Option<String>,
 }
 
 // -- Log

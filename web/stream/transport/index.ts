@@ -83,3 +83,21 @@ export interface IControlStream {
 
     onreceive: ((packet: ControlPacket) => void) | null
 }
+
+/** Extracts an Int16-safe integer step from accumulated relative mouse deltas while keeping fractional remainders. */
+export function takeRelativeMouseStep(state: { moveX: number, moveY: number }): { dx: number, dy: number } | null {
+    if (!Number.isFinite(state.moveX)) {
+        state.moveX = 0
+    }
+    if (!Number.isFinite(state.moveY)) {
+        state.moveY = 0
+    }
+    const clampedX = Math.max(-32768, Math.min(32767, state.moveX))
+    const clampedY = Math.max(-32768, Math.min(32767, state.moveY))
+    const dx = Math.trunc(clampedX)
+    const dy = Math.trunc(clampedY)
+    if (dx === 0 && dy === 0) {
+        return null
+    }
+    return { dx, dy }
+}

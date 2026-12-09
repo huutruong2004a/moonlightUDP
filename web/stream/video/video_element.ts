@@ -18,7 +18,7 @@ const VIDEO_DECODER_CODECS: Record<keyof VideoFormats, string> = {
     "av1High10444": "av01.0.08M.10"
 }
 
-function detectCodecs(): VideoFormats {
+function detectCodecs(includeWebRtcCapabilities: boolean = false): VideoFormats {
     if (!("canPlayType" in HTMLVideoElement.prototype)) {
         return emptyVideoCodecs()
     }
@@ -40,6 +40,27 @@ function detectCodecs(): VideoFormats {
         }
     }
 
+    if (includeWebRtcCapabilities && typeof RTCRtpReceiver !== "undefined" && typeof RTCRtpReceiver.getCapabilities === "function") {
+        const caps = RTCRtpReceiver.getCapabilities("video")
+        if (caps?.codecs) {
+            for (const cap of caps.codecs) {
+                const mime = cap.mimeType.toLowerCase()
+                if (mime === "video/h264") {
+                    codecs.h264 = true
+                } else if (mime === "video/h265" || mime === "video/hevc") {
+                    const fmtp = cap.sdpFmtpLine ?? ""
+                    if (fmtp.includes("profile-id=2")) {
+                        codecs.h265Main10 = true
+                    } else {
+                        codecs.h265 = true
+                    }
+                } else if (mime === "video/av1") {
+                    codecs.av1Main8 = true
+                }
+            }
+        }
+    }
+
     return codecs
 }
 
@@ -53,7 +74,7 @@ export class VideoElementRenderer implements TrackVideoRenderer, VideoRenderer {
 
         return {
             environmentSupported: supported,
-            supportedVideoCodecs: supported ? detectCodecs() : emptyVideoCodecs()
+            supportedVideoCodecs: supported ? detectCodecs(true) : emptyVideoCodecs()
         }
     }
 

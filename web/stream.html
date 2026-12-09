@@ -15,14 +15,18 @@
         try {
             const raw = localStorage.getItem("mlSettings");
             const parsed = raw ? JSON.parse(raw) : null;
-            const language = parsed && (parsed.language === "zh-CN" || parsed.language === "zh" || parsed.language === "zh_CN")
+            const langRaw = parsed && parsed.language;
+            const language = (langRaw === "zh-CN" || langRaw === "zh" || langRaw === "zh_CN")
                 ? "zh-CN"
-                : "en";
+                : (langRaw === "en" ? "en" : "vi");
             document.documentElement.lang = language;
             document.documentElement.translate = false;
             document.documentElement.classList.add("notranslate");
+            document.documentElement.dataset.theme = localStorage.getItem("cTheme") === "light" ? "light" : "dark";
         } catch (_err) { }
     </script>
+    <link rel="stylesheet" href="custom-theme.css?v=4" />
+    <script src="custom-stream.js?v=4"></script>
 </head>
 
 <body class="stream">

@@ -52,10 +52,12 @@ export class AudioElementPlayer implements TrackAudioPlayer {
 
         this.stream.addTrack(track)
         this.oldTrack = track
+        void this.audioElement.play().catch(() => { })
     }
 
     onUserInteraction(): void {
         this.audioElement.muted = false
+        void this.audioElement.play().catch(() => { })
     }
 
     mount(parent: HTMLElement): void {

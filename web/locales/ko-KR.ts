@@ -82,6 +82,7 @@ export const koKR: Translations = {
         language: "언어",
         dataTransport: "데이터 전송 방식",
         auto: "자동",
+        webTransport: "WebTransport QUIC (초저지연)",
         webSocket: "웹 소켓 (Web Socket)",
         enterFullscreenOnStreamStart: "스트림 첫 상호작용 시 전체 화면으로 전환",
         saveRoleDefaults: "현재 설정을 역할 기본값으로 저장",

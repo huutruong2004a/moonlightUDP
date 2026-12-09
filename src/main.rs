@@ -32,7 +32,10 @@ use actix_web::{
 use tracing::{error, info, trace};
 
 use crate::{
-    api::api_service,
+    api::{
+        api_service,
+        stream::web_transport::{WebTransportState, spawn_webtransport_server},
+    },
     app::App,
     cli::{Cli, Command},
     human_json::preprocess_human_json,
@@ -268,11 +271,24 @@ impl RootSpanBuilder for ActixDebugSpan {
 async fn start(config: Config) -> Result<(), anyhow::Error> {
     let app = App::new(config.clone()).await?;
     let app = Data::new(app);
+    let wt_state = Data::new(WebTransportState::from_config(&config));
+
+    if let (Some(wt_bind), Some(cert)) = (
+        config.webtransport.bind_address,
+        config.web_server.certificate.clone(),
+    ) {
+        spawn_webtransport_server(app.clone(), wt_state.clone(), wt_bind, cert).await?;
+    } else if config.webtransport.bind_address.is_some() {
+        tracing::warn!(
+            "[WebTransport]: bind_address set but ssl certificate/private_key missing; skipping WebTransport server"
+        );
+    }
 
     let bind_address = app.config().web_server.bind_address;
     let server = HttpServer::new({
         let url_path_prefix = config.web_server.url_path_prefix.clone();
         let app = app.clone();
+        let wt_state = wt_state.clone();
 
         move || {
             ActixApp::new()
@@ -280,6 +296,7 @@ async fn start(config: Config) -> Result<(), anyhow::Error> {
                 .service(
                     scope(&url_path_prefix)
                         .app_data(app.clone())
+                        .app_data(wt_state.clone())
                         .wrap(
                             middleware::DefaultHeaders::new()
                                 .add((
