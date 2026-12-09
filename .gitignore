@@ -19,4 +19,8 @@ web/uniffi
 # Server
 server
 
+# Installer outputs / bundled binaries
+installer/output/
+installer/*.exe
+
 /.idea

@@ -42,6 +42,7 @@ use crate::{
     web::{web_config_js_service, web_service},
 };
 
+pub mod agent_proto;
 mod api;
 mod app;
 mod web;

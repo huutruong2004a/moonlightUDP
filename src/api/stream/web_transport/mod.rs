@@ -21,11 +21,13 @@ use moonlight_common::stream::{
         video::stream::VideoStreamEvent,
     },
     tokio::{MoonlightStream, MoonlightStreamEvent},
+    video::VideoFormats,
 };
 use serde::Deserialize;
 use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
     select,
-    sync::{Semaphore, mpsc},
+    sync::{Notify, Semaphore, mpsc},
     time::{Instant, interval, timeout},
 };
 use tracing::{debug, info, instrument, warn};
@@ -35,15 +37,29 @@ use wtransport::{
 };
 
 use crate::{
+    agent_proto::{
+        AGENT_DATAGRAM_INPUT, AGENT_STREAM_START, AGENT_UNI_AUDIO, AGENT_UNI_VIDEO, AgentHello,
+        AgentHelloResponse, AgentStartStreamRequest, AgentStartStreamResponse,
+        MAX_AGENT_CONTROL_BYTES, read_agent_frame, sanitize_machine_id, write_agent_frame,
+    },
     api::{
         bindings::{
-            StreamStatsClientboundMessage, StreamStatsServerboundMessage,
+            StreamPermissions, StreamStatsClientboundMessage, StreamStatsServerboundMessage,
             WebSocketClientboundMessage, WebSocketServerboundMessage, WebSocketStreamRequest,
             WebSocketStreamResponse, WebTransportTicketResponse,
         },
-        stream::{create_control_packet_config, open_data_moonlight_stream},
+        stream::{
+            create_control_packet_config, open_data_moonlight_stream, select_data_video_formats,
+        },
     },
-    app::{App, AppError, user::AuthenticatedUser, user::UserId},
+    app::{
+        App, AppError,
+        agent::{ActiveBrowserRelay, LiveAgent, spawn_agent_tcp_proxies},
+        auth::UserAuth,
+        host::HostId,
+        storage::StorageHost,
+        user::{AuthenticatedUser, UserId},
+    },
     config::{Config, ConfigSsl},
 };
 
@@ -341,6 +357,10 @@ async fn handle_incoming_session(
     incoming: IncomingSession,
 ) -> Result<(), anyhow::Error> {
     let session_req = timeout(Duration::from_secs(5), incoming).await??;
+    if session_req.path() == "/agent" {
+        return handle_agent_session(app, session_req).await;
+    }
+
     if session_req.path() != "/stream"
         || !is_allowed_origin(
             session_req.headers(),
@@ -379,6 +399,27 @@ async fn handle_incoming_session(
         ));
     }
 
+    let host_id = HostId(start_req.request.host_id);
+    let mut host = user.host(host_id).await?;
+    let snapshot = host.storage_snapshot().await?;
+    if let Some(machine_id) = snapshot.address.strip_prefix("agent://") {
+        let owner_id = snapshot.owner.unwrap_or(user.id());
+        let Some(live_agent) = app.agent_registry().get(owner_id, machine_id).await else {
+            return Err(anyhow::anyhow!("agent host is offline"));
+        };
+        return run_agent_browser_stream(
+            &mut user,
+            &permissions,
+            &snapshot,
+            &start_req.request,
+            live_agent,
+            conn,
+            ctrl_send,
+            ctrl_recv,
+        )
+        .await;
+    }
+
     let (stream, app_title) =
         open_data_moonlight_stream(&mut user, &permissions, &start_req.request).await?;
     let audio_setup = stream.audio_setup();
@@ -406,6 +447,367 @@ async fn handle_incoming_session(
         debug!(error = %err, "webtransport main loop exited");
     }
 
+    Ok(())
+}
+
+async fn handle_agent_session(
+    app: Data<App>,
+    session_req: wtransport::endpoint::SessionRequest,
+) -> Result<(), anyhow::Error> {
+    let conn = session_req.accept().await?;
+    let (mut ctrl_send, mut ctrl_recv) =
+        timeout(Duration::from_secs(5), conn.accept_bi()).await??;
+
+    let (msg_type, hello_bytes) = timeout(
+        Duration::from_secs(5),
+        read_agent_frame(&mut ctrl_recv, MAX_AGENT_CONTROL_BYTES),
+    )
+    .await??;
+    if msg_type != MSG_TYPE_JSON {
+        return Err(anyhow::anyhow!("unexpected initial agent frame type"));
+    }
+
+    let hello: AgentHello = serde_json::from_slice(&hello_bytes)?;
+    let mut user = match app
+        .user_by_auth(UserAuth::UserPassword {
+            username: hello.username.clone(),
+            password: hello.password.clone(),
+        })
+        .await
+    {
+        Ok(u) => u,
+        Err(_) => {
+            let resp = AgentHelloResponse {
+                ok: false,
+                host_id: None,
+                machine_id: None,
+                error: Some("Sai ten dang nhap hoac mat khau".to_string()),
+            };
+            if let Ok(bytes) = serde_json::to_vec(&resp) {
+                let _ = write_agent_frame(&mut ctrl_send, MSG_TYPE_JSON, &bytes).await;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            return Ok(());
+        }
+    };
+
+    let machine_id = sanitize_machine_id(&hello.machine_name);
+    let host_id = app
+        .ensure_agent_host(
+            &mut user,
+            &machine_id,
+            &hello.machine_name,
+            hello.apollo_http_port,
+        )
+        .await?;
+
+    let cancel = Arc::new(Notify::new());
+    let (local_http_port, local_https_port) =
+        spawn_agent_tcp_proxies(conn.clone(), cancel.clone()).await?;
+
+    let live_agent = Arc::new(LiveAgent::new(
+        user.id(),
+        host_id,
+        machine_id.clone(),
+        local_http_port,
+        local_https_port,
+        conn.clone(),
+        cancel.clone(),
+    ));
+
+    if let Some(prev) = app.agent_registry().register(live_agent.clone()).await {
+        prev.shutdown();
+    }
+
+    let resp = AgentHelloResponse {
+        ok: true,
+        host_id: Some(host_id.0),
+        machine_id: Some(machine_id.clone()),
+        error: None,
+    };
+    let resp_bytes = serde_json::to_vec(&resp)?;
+    write_agent_frame(&mut ctrl_send, MSG_TYPE_JSON, &resp_bytes).await?;
+
+    info!(
+        user = %user.id(),
+        host_id = host_id.0,
+        machine_id = %machine_id,
+        local_http_port,
+        local_https_port,
+        "agent connected"
+    );
+
+    let uni_agent = live_agent.clone();
+    let uni_conn = conn.clone();
+    let uni_task = tokio::spawn(async move {
+        while let Ok(mut agent_recv) = uni_conn.accept_uni().await {
+            let agent = uni_agent.clone();
+            tokio::spawn(async move {
+                let mut magic = [0u8; 1];
+                if agent_recv.read_exact(&mut magic).await.is_err() {
+                    return;
+                }
+                match magic[0] {
+                    AGENT_UNI_VIDEO => {
+                        let mut hdr = [0u8; 8];
+                        if agent_recv.read_exact(&mut hdr).await.is_err() {
+                            return;
+                        }
+                        let session_id = u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
+                        let gop_id = u32::from_be_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]);
+                        let Some(relay) = agent.active_relay() else {
+                            return;
+                        };
+                        if relay.session_id != session_id {
+                            return;
+                        }
+
+                        let my_cancel = Arc::new(Notify::new());
+                        relay.replace_video_cancel(my_cancel.clone());
+
+                        let Ok(opening) = relay.browser_conn.open_uni().await else {
+                            return;
+                        };
+                        let Ok(mut browser_send) = opening.await else {
+                            return;
+                        };
+
+                        let mut out_hdr = [0u8; 5];
+                        out_hdr[0] = WT_VIDEO_STREAM_MAGIC;
+                        out_hdr[1..5].copy_from_slice(&gop_id.to_be_bytes());
+                        if browser_send.write_all(&out_hdr).await.is_err() {
+                            return;
+                        }
+
+                        select! {
+                            _ = my_cancel.notified() => {
+                                let _ = browser_send.reset(VarInt::from_u32(0));
+                            }
+                            res = tokio::io::copy(&mut agent_recv, &mut browser_send) => {
+                                if res.is_ok() {
+                                    let _ = browser_send.finish().await;
+                                }
+                            }
+                        }
+                    }
+                    AGENT_UNI_AUDIO => {
+                        let mut hdr = [0u8; 4];
+                        if agent_recv.read_exact(&mut hdr).await.is_err() {
+                            return;
+                        }
+                        let session_id = u32::from_be_bytes(hdr);
+                        let Some(relay) = agent.active_relay() else {
+                            return;
+                        };
+                        if relay.session_id != session_id {
+                            return;
+                        }
+
+                        let Ok(opening) = relay.browser_conn.open_uni().await else {
+                            return;
+                        };
+                        let Ok(mut browser_send) = opening.await else {
+                            return;
+                        };
+                        if browser_send
+                            .write_all(&[WT_AUDIO_STREAM_MAGIC])
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
+                        if tokio::io::copy(&mut agent_recv, &mut browser_send)
+                            .await
+                            .is_ok()
+                        {
+                            let _ = browser_send.finish().await;
+                        }
+                    }
+                    _ => {}
+                }
+            });
+        }
+    });
+
+    loop {
+        select! {
+            _ = cancel.notified() => break,
+            _ = conn.closed() => break,
+            frame = read_agent_frame(&mut ctrl_recv, MAX_AGENT_CONTROL_BYTES) => {
+                if frame.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+
+    uni_task.abort();
+    live_agent.shutdown();
+    app.agent_registry().unregister_if_same(&live_agent).await;
+    info!(machine_id = %live_agent.machine_id, "agent disconnected");
+
+    Ok(())
+}
+
+async fn run_agent_browser_stream(
+    user: &mut AuthenticatedUser,
+    permissions: &StreamPermissions,
+    snapshot: &StorageHost,
+    stream_request: &WebSocketStreamRequest,
+    live_agent: Arc<LiveAgent>,
+    conn: wtransport::Connection,
+    mut ctrl_send: SendStream,
+    mut ctrl_recv: RecvStream,
+) -> Result<(), anyhow::Error> {
+    let Some(pair_info) = snapshot.pair_info.as_ref() else {
+        return Err(AppError::HostNotPaired.into());
+    };
+
+    let mut effective_bitrate = stream_request.bitrate;
+    if let Some(max_br) = permissions.maximum_bitrate_kbps
+        && effective_bitrate > max_br
+    {
+        effective_bitrate = max_br;
+    }
+
+    let mut allowed_codecs = VideoFormats::from_bits_truncate(stream_request.supported_codecs);
+    if !permissions.allow_codec_h264 {
+        allowed_codecs &= !VideoFormats::MASK_H264;
+    }
+    if !permissions.allow_codec_h265 {
+        allowed_codecs &= !VideoFormats::MASK_H265;
+    }
+    if !permissions.allow_codec_av1 {
+        allowed_codecs &= !VideoFormats::MASK_AV1;
+    }
+    let selected_codecs = select_data_video_formats(
+        allowed_codecs,
+        VideoFormats::from_bits_truncate(stream_request.preferred_codecs),
+    );
+    if selected_codecs.is_empty() {
+        return Err(AppError::WebRtcClientCodecNotSupported.into());
+    }
+    let effective_hdr = permissions.allow_hdr && stream_request.hdr;
+
+    let mut session_id = (Uuid::new_v4().as_u128() & 0xFFFF_FFFF) as u32;
+    if session_id == 0 {
+        session_id = 1;
+    }
+
+    let relay = Arc::new(ActiveBrowserRelay::new(session_id, conn.clone()));
+    live_agent.set_active_relay(Some(relay));
+
+    let client_unique_id = user.host_unique_id().await?;
+    let start_req = AgentStartStreamRequest {
+        session_id,
+        app_id: stream_request.app_id,
+        width: stream_request.width,
+        height: stream_request.height,
+        fps: stream_request.fps,
+        bitrate: effective_bitrate,
+        hdr: effective_hdr,
+        local_audio_play_mode: stream_request.local_audio_play_mode,
+        supported_video_formats: selected_codecs.bits(),
+        client_unique_id,
+        client_private_key_pem: pair_info.client_private_key.to_string(),
+        client_certificate_pem: pair_info.client_certificate.to_string(),
+        server_certificate_pem: pair_info.server_certificate.to_string(),
+    };
+
+    let (mut agent_send, mut agent_recv) =
+        match timeout(Duration::from_secs(10), live_agent.conn.open_bi()).await {
+            Ok(Ok(opening)) => match opening.await {
+                Ok(pair) => pair,
+                Err(err) => {
+                    live_agent.set_active_relay(None);
+                    return Err(err.into());
+                }
+            },
+            Ok(Err(err)) => {
+                live_agent.set_active_relay(None);
+                return Err(err.into());
+            }
+            Err(err) => {
+                live_agent.set_active_relay(None);
+                return Err(err.into());
+            }
+        };
+
+    if let Err(err) = async {
+        agent_send.write_all(&[AGENT_STREAM_START]).await?;
+        let req_bytes = serde_json::to_vec(&start_req)?;
+        write_agent_frame(&mut agent_send, MSG_TYPE_JSON, &req_bytes).await?;
+
+        let (resp_type, resp_bytes) = timeout(
+            Duration::from_secs(15),
+            read_agent_frame(&mut agent_recv, MAX_AGENT_CONTROL_BYTES),
+        )
+        .await??;
+        if resp_type != MSG_TYPE_JSON {
+            return Err(anyhow::anyhow!("unexpected agent stream start response type"));
+        }
+        let agent_resp: AgentStartStreamResponse = serde_json::from_slice(&resp_bytes)?;
+        if !agent_resp.ok {
+            return Err(anyhow::anyhow!(
+                agent_resp
+                    .error
+                    .unwrap_or_else(|| "agent failed to start stream".to_string())
+            ));
+        }
+        let setup = agent_resp
+            .response
+            .ok_or_else(|| anyhow::anyhow!("missing agent stream setup"))?;
+        let response = WebSocketClientboundMessage::Response(WebSocketStreamResponse {
+            video_codec: setup.video_codec,
+            audio_sample_rate: setup.audio_sample_rate,
+            audio_channel_count: setup.audio_channel_count,
+            audio_streams: setup.audio_streams,
+            audio_coupled_streams: setup.audio_coupled_streams,
+            audio_samples_per_frame: setup.audio_samples_per_frame,
+            audio_mapping: setup.audio_mapping,
+            app_name: setup.app_name,
+        });
+        let response_bytes = serde_json::to_vec(&response)?;
+        let frame = encode_wt_control_frame(MSG_TYPE_JSON, &response_bytes)
+            .ok_or_else(|| anyhow::anyhow!("response control frame exceeded u32 limit"))?;
+        ctrl_send.write_all(&frame).await?;
+        Ok::<(), anyhow::Error>(())
+    }
+    .await
+    {
+        live_agent.set_active_relay(None);
+        return Err(err);
+    }
+
+    let b2a = async {
+        let _ = tokio::io::copy(&mut ctrl_recv, &mut agent_send).await;
+        let _ = agent_send.finish().await;
+    };
+    let a2b = async {
+        let _ = tokio::io::copy(&mut agent_recv, &mut ctrl_send).await;
+        let _ = ctrl_send.finish().await;
+    };
+    let dgram_relay = async {
+        while let Ok(dgram) = conn.receive_datagram().await {
+            let payload = dgram.payload();
+            if payload.len() > 1 && payload[0] == WT_INPUT_DATAGRAM_TAG {
+                let mut out = Vec::with_capacity(5 + payload.len() - 1);
+                out.push(AGENT_DATAGRAM_INPUT);
+                out.extend_from_slice(&session_id.to_be_bytes());
+                out.extend_from_slice(&payload[1..]);
+                let _ = live_agent.conn.send_datagram(&out);
+            }
+        }
+    };
+
+    select! {
+        _ = b2a => {},
+        _ = a2b => {},
+        _ = dgram_relay => {},
+    }
+
+    live_agent.set_active_relay(None);
+    conn.close(VarInt::from_u32(0), b"stream closed");
     Ok(())
 }
 

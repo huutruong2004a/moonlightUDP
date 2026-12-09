@@ -22,18 +22,21 @@ use tokio::sync::RwLock;
 use tracing::{error, info, warn};
 
 use crate::app::{
+    agent::AgentRegistry,
     auth::{SessionToken, UserAuth},
     host::HostId,
     password::StoragePassword,
     role::{Role, RoleId},
     storage::{
-        Either, Storage, StorageHostModify, StorageRoleAdd, StorageRoleDefaultSettings,
-        StorageRolePermissions, StorageUserAdd, create_storage,
+        Either, Storage, StorageHostAdd, StorageHostCache, StorageHostModify,
+        StorageQueryHosts, StorageRoleAdd, StorageRoleDefaultSettings, StorageRolePermissions,
+        StorageUserAdd, create_storage,
     },
     stream::{Stream, StreamId},
     user::{Admin, AuthenticatedUser, RoleType, User, UserId},
 };
 
+pub mod agent;
 pub mod auth;
 pub mod host;
 pub mod password;
@@ -181,6 +184,7 @@ struct AppInner {
     storage: Arc<dyn Storage + Send + Sync>,
     app_image_cache: RwLock<HashMap<(UserId, HostId, AppId), Bytes>>,
     streams: RwLock<HashMap<StreamId, Stream>>,
+    agent_registry: Arc<AgentRegistry>,
 }
 
 pub type RequestClient = TokioClient;
@@ -196,10 +200,71 @@ impl App {
             config,
             app_image_cache: Default::default(),
             streams: Default::default(),
+            agent_registry: Arc::new(AgentRegistry::default()),
         };
         let inner = Arc::new(app);
 
         Ok(Self { inner })
+    }
+
+    pub fn agent_registry(&self) -> &Arc<AgentRegistry> {
+        &self.inner.agent_registry
+    }
+
+    pub async fn ensure_agent_host(
+        &self,
+        user: &mut AuthenticatedUser,
+        machine_id: &str,
+        display_name: &str,
+        http_port: u16,
+    ) -> Result<HostId, AppError> {
+        let target_address = format!("agent://{machine_id}");
+        let existing_hosts = self
+            .inner
+            .storage
+            .list_user_hosts(StorageQueryHosts { user_id: user.id() })
+            .await?;
+
+        for (host_id, cached) in existing_hosts {
+            let host = match cached {
+                Some(h) => h,
+                None => self.inner.storage.get_host(host_id).await?,
+            };
+            if host.owner == Some(user.id()) && host.address == target_address {
+                if host.http_port != http_port || host.cache.name != display_name {
+                    self.inner
+                        .storage
+                        .modify_host(
+                            host_id,
+                            StorageHostModify {
+                                http_port: (host.http_port != http_port).then_some(http_port),
+                                cache_name: (host.cache.name != display_name)
+                                    .then(|| display_name.to_string()),
+                                ..Default::default()
+                            },
+                        )
+                        .await?;
+                }
+                return Ok(host_id);
+            }
+        }
+
+        let created = self
+            .inner
+            .storage
+            .add_host(StorageHostAdd {
+                owner: Some(user.id()),
+                address: target_address,
+                http_port,
+                pair_info: None,
+                cache: StorageHostCache {
+                    name: display_name.to_string(),
+                    mac: None,
+                },
+            })
+            .await?;
+
+        Ok(created.id)
     }
 
     fn new_ref(&self) -> AppRef {

@@ -166,10 +166,21 @@ impl Host {
         let user_unique_id = user.host_unique_id().await?;
         let host_data = self.storage_host(app).await?;
 
+        let (target_address, target_port) =
+            if let Some(machine_id) = host_data.address.strip_prefix("agent://") {
+                let owner_id = host_data.owner.unwrap_or(user.id());
+                let Some(live_agent) = app.agent_registry.get(owner_id, machine_id).await else {
+                    return Err(AppError::Moonlight(MoonlightError::ConnectionFailed));
+                };
+                ("127.0.0.1".to_string(), live_agent.local_http_port)
+            } else {
+                (host_data.address.clone(), host_data.http_port)
+            };
+
         // TODO: put this globally somewhere and retrieve it?
         let host = MoonlightHost::<RequestClient>::new(
-            host_data.address.clone(),
-            host_data.http_port,
+            target_address,
+            target_port,
             Some(user_unique_id),
         )?;
 
@@ -196,6 +207,11 @@ impl Host {
             .await?;
 
         Ok(client)
+    }
+
+    pub async fn storage_snapshot(&mut self) -> Result<StorageHost, AppError> {
+        let app = self.app.access()?;
+        self.storage_host(&app).await
     }
 
     async fn storage_host(&self, app: &AppInner) -> Result<StorageHost, AppError> {
@@ -225,6 +241,14 @@ impl Host {
             && *cache_user_id == user_id
         {
             return Ok(Some(cache.clone()));
+        }
+
+        let storage = self.storage_host(app).await?;
+        if let Some(machine_id) = storage.address.strip_prefix("agent://") {
+            let owner_id = storage.owner.unwrap_or(user_id);
+            if app.agent_registry.get(owner_id, machine_id).await.is_none() {
+                return Ok(None);
+            }
         }
 
         self.use_request_client(app, user, async |this, host| {

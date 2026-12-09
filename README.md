@@ -139,6 +139,39 @@ Nếu lấy chứng chỉ Let's Encrypt lần đầu bằng HTTP-01 challenge, m
    - **`F8`:** bật/tắt bảng HUD thông số (`RTT`, `FPS`, `Bitrate`, `Transport`).
    - **`Esc` (giữ hoặc nhấn):** thoát khóa chuột / toàn màn hình.
 
-### Dùng cho nhóm 3–4 người
+### Dùng cho nhóm 3–4 người (không cần mở port máy bạn bè)
 - Vào mục **Quản trị** (Admin) để tạo tài khoản riêng cho từng thành viên và giới hạn `Bitrate tối đa` nếu cần.
-- Nếu thành viên ở mạng nhà khác nối về server chung: máy nhà họ cần mở port Apollo (`47984, 47989, 48010 TCP` & `47998–48000 UDP`) kèm DDNS, **hoặc** chạy hầm WireGuard / Tailscale nối tới máy chủ để không cần đụng modem nhà họ.
+- Đưa file cài đặt **`MoonlightAgent-Setup.exe`** (hoặc `ml-agent.exe`) cho bạn bè chạy trên máy họ — xem mục 7 bên dưới.
+
+---
+
+## 7. `ml-agent` & Bộ cài 1-Click (`MoonlightAgent-Setup.exe`)
+
+`ml-agent` là agent kết nối ngược qua **QUIC (`UDP 48003 /agent`)**, dùng chung luôn cổng QUIC sẵn có của server để người dùng cuối **không cần mở port modem** và **không cần cài WireGuard / Tailscale**:
+
+1. `ml-agent.exe` gọi trực tiếp tới `web-server` qua QUIC và tự đăng ký Host (`agent://<tên_máy>`) vào đúng tài khoản web của người đó.
+2. Mọi thao tác ghép đôi PIN / lấy danh sách app đều đi qua đường hầm QUIC loopback tới Apollo `127.0.0.1` tại máy bạn.
+3. Khi stream chạy, `ml-agent.exe` nhận frame từ Apollo ở chế độ `Local (1392B)` rồi đẩy luồng QUIC zero-parse qua `web-server` thẳng tới trình duyệt.
+
+### Chạy `ml-agent.exe` trực tiếp bằng CLI (nếu đã tự cài Apollo)
+```powershell
+.\ml-agent.exe `
+  --server https://<TEN_MIEN>:48003/agent `
+  --username <TAI_KHOAN_WEB> `
+  --password <MAT_KHAU> `
+  --machine-name My-PC
+```
+*(Hoặc tạo file `%APPDATA%\MoonlightAgent\agent.json` với `server`, `username`, `password`, `machine_name` rồi chạy `ml-agent.exe --background`.)*
+
+### Tự đóng gói bộ cài 1-Click `MoonlightAgent-Setup.exe`
+Bộ cài Inno Setup ([`installer/MoonlightAgent.iss`](installer/MoonlightAgent.iss)) gộp sẵn:
+- Bộ cài **Apollo gốc** (tự cài service + driver màn hình ảo `SudoVDA`, tự thêm `nvenc_preset = 1` nếu chưa có).
+- **`ml-agent.exe`** (tự tạo `agent.json` theo thông tin nhập trong wizard, đăng ký tự chạy ngầm khi bật Windows).
+
+Cách build bộ cài (cần cài sẵn [Inno Setup 6](https://jrsoftware.org/isinfo.php) và tải sẵn `Apollo-x.y.z.exe`):
+```powershell
+powershell -ExecutionPolicy Bypass -File .\installer\build-installer.ps1 `
+  -DefaultServerUrl "https://<TEN_MIEN>:48003/agent" `
+  -ApolloInstallerPath "C:\path\to\Apollo-0.4.6.exe"
+```
+File `MoonlightAgent-Setup.exe` xuất ra chỉ cần gửi cho bạn bè cài 1 lần (bấm *Yes* UAC cho driver Apollo), sau đó mở web đăng nhập và nhập mã PIN Apollo ở `https://localhost:47990` là dùng được ngay.
