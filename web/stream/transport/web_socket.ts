@@ -152,6 +152,7 @@ export class WebSocketTransport implements Transport {
                 local_audio_play_mode: options.localAudioPlayMode,
                 supported_codecs: createSupportedVideoFormatsBits(options.supportedCodecs),
                 preferred_codecs: options.preferredCodecs ? createSupportedVideoFormatsBits(options.preferredCodecs) : 0,
+                hide_host_cursor: false,
             }
         })
     }

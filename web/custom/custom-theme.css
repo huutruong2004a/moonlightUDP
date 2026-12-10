@@ -159,8 +159,9 @@ body:not(.stream) .textlike {
     border-color: rgba(239, 68, 68, 0.45) !important;
 }
 
-/* Theme Toggle Pill */
-#c-theme-toggle {
+/* Theme Toggle & Change Password Pill */
+#c-theme-toggle,
+.change-password-button {
     height: 36px !important;
     padding: 0 12px !important;
     margin: 0 !important;
@@ -181,7 +182,8 @@ body:not(.stream) .textlike {
     transition: background-color 0.15s ease, border-color 0.15s ease !important;
 }
 
-#c-theme-toggle:hover {
+#c-theme-toggle:hover,
+.change-password-button:hover {
     background: var(--c-btn-ghost-hover) !important;
     border-color: var(--c-border-strong) !important;
 }
@@ -892,4 +894,35 @@ input[type="range"] {
     font-size: 10.5px;
     color: #94a3b8;
     text-align: right;
+}
+
+.brand-lockup {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.brand-logo {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    flex-shrink: 0;
+    display: block;
+}
+
+.brand-badge-admin {
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(239, 68, 68, 0.14);
+    color: #f87171;
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    letter-spacing: 0.02em;
+}
+
+html[data-theme="light"] .brand-badge-admin {
+    background: rgba(220, 38, 38, 0.1);
+    color: #dc2626;
+    border-color: rgba(220, 38, 38, 0.28);
 }

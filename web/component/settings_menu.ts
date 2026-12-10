@@ -25,6 +25,7 @@ export type Settings = {
     microphone: boolean
     mouseScrollMode: MouseScrollMode
     mouseMode: MouseMode
+    hideHostCursor: boolean
     touchMode: TouchMode
     localCursorSensitivity: number
     controllerConfig: ControllerConfig
@@ -114,7 +115,10 @@ export function setLocalStreamSettings(settings?: Settings) {
 
 export type StreamSettingsChangeListener = (event: ComponentEvent<StreamSettingsComponent>) => void
 
-function makeSettingsValid(permissions: StreamPermissions, settings: Settings) {
+function makeSettingsValid(permissions: StreamPermissions, settings?: Settings | null) {
+    if (!settings) {
+        return
+    }
     if (permissions.maximum_bitrate_kbps != null && permissions.maximum_bitrate_kbps < settings.bitrate) {
         settings.bitrate = permissions.maximum_bitrate_kbps
     }
@@ -142,6 +146,9 @@ function makeSettingsValid(permissions: StreamPermissions, settings: Settings) {
 
     if (!Number.isFinite(settings.localCursorSensitivity) || settings.localCursorSensitivity <= 0) {
         settings.localCursorSensitivity = globalDefaultSettings().localCursorSensitivity
+    }
+    if (typeof settings.hideHostCursor !== "boolean") {
+        settings.hideHostCursor = globalDefaultSettings().hideHostCursor
     }
 }
 
@@ -177,6 +184,7 @@ export class StreamSettingsComponent implements Component {
     private mouseHeader: HTMLHeadingElement = document.createElement("h3")
     private mouseScrollMode: SelectComponent
     private mouseMode: SelectComponent
+    private hideHostCursor: InputComponent
     private touchMode: SelectComponent
     private localCursorSensitivity: InputComponent
 
@@ -195,13 +203,15 @@ export class StreamSettingsComponent implements Component {
 
     private useSelectElementPolyfill: InputComponent
 
-    constructor(permissions: StreamPermissions, settings: Settings) {
+    constructor(permissions: StreamPermissions, settings?: Settings | null) {
         // Sometimes the normal settings object doesn't have some values, because they change between versions.
         // Use those as fallback
         const defaultSettings_ = globalDefaultSettings()
 
         makeSettingsValid(permissions, defaultSettings_)
-        makeSettingsValid(permissions, settings)
+        if (settings) {
+            makeSettingsValid(permissions, settings)
+        }
 
         this.permissions = permissions
         const language = normalizeLanguage(settings?.language ?? defaultSettings_.language)
@@ -405,6 +415,12 @@ export class StreamSettingsComponent implements Component {
         this.mouseMode.addChangeListener(this.onSettingsChange.bind(this))
         this.mouseMode.mount(this.divElement)
 
+        this.hideHostCursor = new InputComponent("hideHostCursor", "checkbox", i.hideHostCursor, {
+            checked: settings?.hideHostCursor ?? defaultSettings_.hideHostCursor
+        })
+        this.hideHostCursor.addChangeListener(this.onSettingsChange.bind(this))
+        this.hideHostCursor.mount(this.divElement)
+
         this.touchMode = new SelectComponent("touchMode",
             [
                 { value: "touch", name: streamI.touch },
@@ -521,7 +537,7 @@ export class StreamSettingsComponent implements Component {
         // Page Style
         this.pageStyle = new SelectComponent("pageStyle", [
             { value: "standard", name: "Standard" },
-            { value: "moonlight", name: "Moonlight" },
+            { value: "moonlight", name: "LiveScreen" },
         ], {
             displayName: i.style,
             preSelectedOption: settings?.pageStyle ?? defaultSettings_.pageStyle
@@ -581,6 +597,7 @@ export class StreamSettingsComponent implements Component {
 
         settings.mouseScrollMode = this.mouseScrollMode.getValue() as any
         settings.mouseMode = this.mouseMode.getValue() as MouseMode
+        settings.hideHostCursor = this.hideHostCursor.isChecked()
         settings.touchMode = this.touchMode.getValue() as TouchMode
         settings.localCursorSensitivity = parseFloat(this.localCursorSensitivity.getValue())
 

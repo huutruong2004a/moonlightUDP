@@ -1,6 +1,6 @@
 export const en = {
     index: {
-        appTitle: "Moonlight Web",
+        appTitle: "LiveScreen",
         back: "Back",
         reload: "Reload",
         addHostUnreachable: (address: string) => `Host "${address}" is not reachable`,
@@ -67,6 +67,7 @@ export const en = {
         mouse: "Mouse",
         scrollMode: "Scroll Mode",
         startupMouseMode: "Mouse Mode On Stream Start",
+        hideHostCursor: "Zero-latency local cursor (hide host cursor — Follow mode)",
         startupTouchMode: "Touch Mode On Stream Start",
         localCursorSensitivity: "Local Cursor Sensitivity",
         highRes: "High Res",
@@ -95,6 +96,15 @@ export const en = {
         address: "Address",
         port: "Port",
     },
+    changePassword: {
+        button: "Change Password",
+        header: "Change Account Password",
+        newPassword: "New Password",
+        confirmPassword: "Confirm New Password",
+        mismatch: "Passwords do not match!",
+        success: "Password updated! If this PC uses MoonlightAgent, re-run Setup to update its saved password.",
+        failed: "Couldn't update password!",
+    },
     admin: {
         rootNotFound: "couldn't find root element",
         unauthorized: "You are not authorized to view this page!",
@@ -113,7 +123,7 @@ export const en = {
         role: "Role",
         name: "Name",
         defaultPassword: "Default Password",
-        moonlightClientId: "Moonlight Client Id",
+        moonlightClientId: "LiveScreen Client Id",
         pleaseSelectRole: "Please select a role!",
         roleExists: (name: string) => `A role with the name "${name}" already exists!`,
         userExists: (name: string) => `A user with the name "${name}" already exists!`,

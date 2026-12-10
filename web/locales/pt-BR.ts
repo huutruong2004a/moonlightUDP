@@ -2,7 +2,7 @@ import type { Translations } from "./en"
 
 export const ptBR: Translations = {
     index: {
-        appTitle: "Moonlight Web",
+        appTitle: "LiveScreen",
         back: "Voltar",
         reload: "Recarregar",
         addHostUnreachable: (address: string) => `Host "${address}" não está acessível`,
@@ -69,6 +69,7 @@ export const ptBR: Translations = {
         mouse: "Mouse",
         scrollMode: "Modo de Rolagem",
         startupMouseMode: "Modo do Mouse ao Iniciar Stream",
+        hideHostCursor: "Cursor local sem latência (ocultar cursor do host — modo Seguir)",
         startupTouchMode: "Modo de Toque ao Iniciar Stream",
         localCursorSensitivity: "Sensibilidade do Cursor Local",
         highRes: "Alta Resolução",
@@ -97,6 +98,15 @@ export const ptBR: Translations = {
         address: "Endereço",
         port: "Porta",
     },
+    changePassword: {
+        button: "Alterar Senha",
+        header: "Alterar Senha da Conta",
+        newPassword: "Nova Senha",
+        confirmPassword: "Confirmar Nova Senha",
+        mismatch: "As senhas não coincidem!",
+        success: "Senha atualizada! Se este PC usa MoonlightAgent, execute o instalador novamente para atualizar a senha salva.",
+        failed: "Não foi possível atualizar a senha!",
+    },
     admin: {
         rootNotFound: "elemento raiz não encontrado",
         unauthorized: "Você não tem permissão para acessar esta página!",
@@ -112,7 +122,7 @@ export const ptBR: Translations = {
         role: "Perfil",
         name: "Nome",
         defaultPassword: "Senha Padrão",
-        moonlightClientId: "ID do Cliente Moonlight",
+        moonlightClientId: "ID do Cliente LiveScreen",
         pleaseSelectRole: "Por favor, selecione um perfil!",
         roleExists: (name: string) => `Já existe um perfil com o nome "${name}"!`,
         userExists: (name: string) => `Já existe um usuário com o nome "${name}"!`,

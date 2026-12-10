@@ -1,8 +1,11 @@
 use std::{
     collections::HashMap,
     io,
-    net::SocketAddr,
-    sync::{Arc, Mutex},
+    net::{Ipv4Addr, SocketAddr},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
     time::Duration,
 };
 
@@ -10,7 +13,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     select,
-    sync::{Notify, RwLock},
+    sync::{Notify, RwLock, Semaphore},
     time::timeout,
 };
 use tracing::{debug, warn};
@@ -27,7 +30,8 @@ use crate::{
 const MAX_HTTP_REQ_BYTES: usize = 64 * 1024;
 const MAX_HTTP_RESP_BYTES: usize = 4 * 1024 * 1024;
 const HTTP_PROXY_TIMEOUT: Duration = Duration::from_secs(15);
-const HTTPS_PROXY_TIMEOUT: Duration = Duration::from_secs(60);
+const HTTPS_PROXY_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_CONCURRENT_HTTPS_PROXIES: usize = 4;
 
 pub struct ActiveBrowserRelay {
     pub session_id: u32,
@@ -69,6 +73,7 @@ pub struct LiveAgent {
     pub user_id: UserId,
     pub host_id: HostId,
     pub machine_id: String,
+    pub local_addr: String,
     pub local_http_port: u16,
     pub local_https_port: u16,
     pub conn: Connection,
@@ -81,6 +86,7 @@ impl LiveAgent {
         user_id: UserId,
         host_id: HostId,
         machine_id: String,
+        local_addr: String,
         local_http_port: u16,
         local_https_port: u16,
         conn: Connection,
@@ -90,6 +96,7 @@ impl LiveAgent {
             user_id,
             host_id,
             machine_id,
+            local_addr,
             local_http_port,
             local_https_port,
             conn,
@@ -294,21 +301,59 @@ async fn handle_https_proxy_conn(
     };
 
     let _ = timeout(HTTPS_PROXY_TIMEOUT, async {
-        let _ = tokio::join!(c2s, s2c);
+        select! {
+            _ = c2s => {}
+            _ = s2c => {}
+        }
     })
     .await;
     Ok(())
 }
 
-/// Binds two loopback TCP listeners for Apollo HTTP & HTTPS traffic and forwards accepted
+static NEXT_AGENT_LOOPBACK: AtomicU32 = AtomicU32::new(0);
+
+fn next_loopback_ip() -> Ipv4Addr {
+    let idx = NEXT_AGENT_LOOPBACK.fetch_add(1, Ordering::Relaxed);
+    let third = ((idx / 250) % 240) as u8 + 1;
+    let fourth = (idx % 250) as u8 + 1;
+    Ipv4Addr::new(127, 0, third, fourth)
+}
+
+async fn bind_agent_listeners(
+    remote_https_port: u16,
+) -> Result<(String, TcpListener, TcpListener), io::Error> {
+    if remote_https_port != 0 {
+        for _ in 0..32 {
+            let ip = next_loopback_ip();
+            let https_addr = SocketAddr::from((ip, remote_https_port));
+            if let Ok(https_listener) = TcpListener::bind(https_addr).await {
+                let http_addr = SocketAddr::from((ip, 0));
+                if let Ok(http_listener) = TcpListener::bind(http_addr).await {
+                    return Ok((ip.to_string(), http_listener, https_listener));
+                }
+            }
+        }
+        warn!(
+            remote_https_port,
+            "failed to bind dedicated loopback ip for agent https port, falling back to 127.0.0.1:0"
+        );
+    }
+
+    let fallback_addr: SocketAddr = "127.0.0.1:0".parse().expect("valid loopback addr");
+    let http_listener = TcpListener::bind(fallback_addr).await?;
+    let https_listener = TcpListener::bind(fallback_addr).await?;
+    Ok(("127.0.0.1".to_string(), http_listener, https_listener))
+}
+
+/// Binds loopback TCP listeners for Apollo HTTP & HTTPS traffic and forwards accepted
 /// connections over QUIC bidirectional streams to the connected `ml-agent`.
 pub async fn spawn_agent_tcp_proxies(
     conn: Connection,
     cancel: Arc<Notify>,
-) -> Result<(u16, u16), io::Error> {
-    let bind_addr: SocketAddr = "127.0.0.1:0".parse().expect("valid loopback addr");
-    let http_listener = TcpListener::bind(bind_addr).await?;
-    let https_listener = TcpListener::bind(bind_addr).await?;
+    remote_https_port: u16,
+) -> Result<(String, u16, u16), io::Error> {
+    let (local_addr, http_listener, https_listener) =
+        bind_agent_listeners(remote_https_port).await?;
     let local_http_port = http_listener.local_addr()?.port();
     let local_https_port = https_listener.local_addr()?.port();
 
@@ -338,6 +383,7 @@ pub async fn spawn_agent_tcp_proxies(
         }
     });
 
+    let https_semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_HTTPS_PROXIES));
     tokio::spawn(async move {
         loop {
             select! {
@@ -346,7 +392,11 @@ pub async fn spawn_agent_tcp_proxies(
                     match accepted {
                         Ok((socket, _)) => {
                             let c = conn.clone();
+                            let sem = https_semaphore.clone();
                             tokio::spawn(async move {
+                                let Ok(_permit) = sem.acquire_owned().await else {
+                                    return;
+                                };
                                 if let Err(err) = handle_https_proxy_conn(socket, c).await {
                                     debug!(error = %err, "agent https proxy connection closed");
                                 }
@@ -362,10 +412,28 @@ pub async fn spawn_agent_tcp_proxies(
         }
     });
 
-    Ok((local_http_port, local_https_port))
+    Ok((local_addr, local_http_port, local_https_port))
 }
 
 #[allow(dead_code)]
 async fn _reset_send_stream(stream: &mut SendStream) {
     let _ = stream.reset(VarInt::from_u32(0));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_loopback_ip;
+
+    #[test]
+    fn generates_distinct_non_default_loopback_ips() {
+        for _ in 0..512 {
+            let ip = next_loopback_ip();
+            let [a, b, c, d] = ip.octets();
+            assert_eq!(a, 127);
+            assert_eq!(b, 0);
+            assert!((1..=240).contains(&c));
+            assert!((1..=250).contains(&d));
+            assert_ne!(ip.to_string(), "127.0.0.1");
+        }
+    }
 }

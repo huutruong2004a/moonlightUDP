@@ -15,7 +15,7 @@ import { WebRTCTransport } from "./transport/webrtc"
 import { allVideoCodecs, andVideoCodecs, emptyVideoCodecs, hasAnyCodec } from "./video"
 import { VideoRenderer, VideoRendererSetup } from "./video/index"
 import { querySupportedDataVideoCodecs, selectVideoPipeline, VideoPipelineOptions } from "./video/pipeline"
-import { StreamPermissions } from "../api_bindings"
+import { CursorShapeMessage, StreamPermissions } from "../api_bindings"
 import { selectAudioPipeline } from "./audio/pipeline"
 import { MicrophonePipe } from "./audio/microphone_pipe"
 import { showNotification } from "../component/notification"
@@ -34,6 +34,7 @@ export type InfoEvent = CustomEvent<
     { type: "connectionComplete", capabilities: StreamCapabilities } |
     { type: "videoReady" } |
     { type: "streamEnded", graceful: boolean, message: string | null } |
+    { type: "cursorShape", shape: CursorShapeMessage } |
     { type: "addDebugLine", line: string, additional?: LogMessageInfo }
 >
 export type InfoEventListener = (event: InfoEvent) => void
@@ -241,6 +242,7 @@ export class Stream implements Component {
             microphone: this.settings.microphone,
             supportedCodecs: dataCodecs,
             preferredCodecs: codecHint,
+            hideHostCursor: Boolean(this.settings.hideHostCursor && this.settings.mouseMode === "follow"),
         }
     }
 
@@ -263,6 +265,12 @@ export class Stream implements Component {
 
         const transport = new WebTransportTransport(this.api, this.logger)
         transport.controlStream.onreceive = this.boundReceivePacket
+        transport.oncursorshape = (shape) => {
+            const event: InfoEvent = new CustomEvent("stream-info", {
+                detail: { type: "cursorShape", shape }
+            })
+            this.eventTarget.dispatchEvent(event)
+        }
 
         const onConnect = new Promise<TransportConnectData>(resolve => {
             transport.onconnect = resolve

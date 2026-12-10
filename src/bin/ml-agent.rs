@@ -1,5 +1,7 @@
 #[path = "../agent_proto.rs"]
 mod agent_proto;
+#[path = "../cursor_sync.rs"]
+mod cursor_sync;
 
 use std::{
     fs::{self, OpenOptions},
@@ -140,6 +142,7 @@ enum AgentStatsClientbound {
 #[derive(Serialize, Debug)]
 enum AgentClientboundMessage {
     Stats(AgentStatsClientbound),
+    CursorShape(cursor_sync::CursorShapePayload),
 }
 
 struct AgentVideoFrame {
@@ -280,6 +283,7 @@ async fn handle_tcp_tunnel(
     mut quic_send: SendStream,
     mut quic_recv: RecvStream,
     target_port: u16,
+    close_on_either_eof: bool,
 ) -> Result<(), anyhow::Error> {
     let tcp = TcpStream::connect(("127.0.0.1", target_port)).await?;
     let (mut tcp_read, mut tcp_write) = tcp.into_split();
@@ -313,7 +317,14 @@ async fn handle_tcp_tunnel(
         Ok::<(), anyhow::Error>(())
     };
 
-    let _ = tokio::join!(to_apollo, from_apollo);
+    if close_on_either_eof {
+        select! {
+            _ = to_apollo => {}
+            _ = from_apollo => {}
+        }
+    } else {
+        let _ = tokio::join!(to_apollo, from_apollo);
+    }
     Ok(())
 }
 
@@ -553,10 +564,23 @@ async fn handle_stream_session(
     });
 
     let mut relay_stats_ticker = pin!(interval(Duration::from_secs(1)));
+    let mut cursor_sync = req
+        .hide_host_cursor
+        .then(cursor_sync::HostCursorSync::activate);
+    let mut cursor_ticker = pin!(interval(Duration::from_millis(33)));
+    cursor_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut waiting_for_idr = false;
     let mut last_idr_request: Option<Instant> = None;
 
-    info!(session_id, width = req.width, height = req.height, fps = req.fps, bitrate = req.bitrate, "agent stream started");
+    info!(
+        session_id,
+        width = req.width,
+        height = req.height,
+        fps = req.fps,
+        bitrate = req.bitrate,
+        hide_host_cursor = req.hide_host_cursor,
+        "agent stream started"
+    );
 
     loop {
         if !stream.is_alive() {
@@ -650,6 +674,19 @@ async fn handle_stream_session(
                     _ => {}
                 }
             }
+            _ = cursor_ticker.tick(), if cursor_sync.is_some() => {
+                if let Some(sync) = cursor_sync.as_mut()
+                    && let Some(shape) = sync.poll_change()
+                {
+                    let msg = AgentClientboundMessage::CursorShape(shape);
+                    if let Ok(bytes) = serde_json::to_vec(&msg)
+                        && let Some(framed) = encode_agent_frame(MSG_TYPE_JSON, &bytes)
+                        && matches!(ctrl_tx.try_send(framed.into()), Err(mpsc::error::TrySendError::Closed(_)))
+                    {
+                        break;
+                    }
+                }
+            }
             _ = relay_stats_ticker.tick() => {
                 let Ok(rtt) = stream.estimated_rtt() else {
                     break;
@@ -667,6 +704,8 @@ async fn handle_stream_session(
             }
         }
     }
+
+    drop(cursor_sync);
 
     {
         let mut guard = active_input.lock().unwrap_or_else(|e| e.into_inner());
@@ -792,10 +831,10 @@ async fn run_connection_once(cfg: &RuntimeConfig) -> Result<bool, anyhow::Error>
                     }
                     match tag[0] {
                         AGENT_STREAM_TCP_HTTP => {
-                            let _ = handle_tcp_tunnel(send, recv, http_port).await;
+                            let _ = handle_tcp_tunnel(send, recv, http_port, false).await;
                         }
                         AGENT_STREAM_TCP_HTTPS => {
-                            let _ = handle_tcp_tunnel(send, recv, https_port).await;
+                            let _ = handle_tcp_tunnel(send, recv, https_port, true).await;
                         }
                         AGENT_STREAM_START => {
                             if let Err(err) = handle_stream_session(conn_clone, send, recv, http_port, sink_clone).await {
@@ -873,6 +912,8 @@ fn main() {
     let args = Args::parse();
     detach_console_if_needed(args.background);
     init_logging(args.background);
+    cursor_sync::restore_system_cursors();
+    cursor_sync::install_ctrl_handler();
 
     let cfg = match load_runtime_config(&args) {
         Ok(c) => c,

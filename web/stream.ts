@@ -1,5 +1,5 @@
 import { Api, apiGetRole, getApi } from "./api"
-import { DetailedRole, StreamKeys } from "./api_bindings"
+import { CursorShapeMessage, DetailedRole, StreamKeys } from "./api_bindings"
 import { Component } from "./component/index"
 import { SelectComponent } from "./component/input"
 import { FormModal } from "./component/modal/form"
@@ -186,6 +186,8 @@ class ViewerApp implements Component {
     private hasShownFullscreenEscapeWarning = false
     private hasPointerRawUpdate = "onpointerrawupdate" in window
     private rawPointerActive = false
+    private hideHostCursorEnabled = false
+    private lastCursorShape: CursorShapeMessage | null = null
 
     constructor(api: Api, hostId: number, appId: number, bootstrapRole: DetailedRole, options?: Partial<Settings>) {
         this.api = api
@@ -253,6 +255,7 @@ class ViewerApp implements Component {
 
         this.autoEnterFullscreenOnStart = settings.enterFullscreenOnStreamStart
         this.toggleFullscreenWithKeybind = settings.toggleFullscreenWithKeybind
+        this.hideHostCursorEnabled = Boolean(settings.hideHostCursor)
 
         this.stream = new Stream(this.api, hostId, appId, settings, [browserWidth, browserHeight], bootstrapRole.permissions)
         this.startStream(settings)
@@ -349,7 +352,12 @@ class ViewerApp implements Component {
             this.sidebar.onCapabilitiesChange(data.capabilities)
 
             this.armFullscreenOnNextInteraction()
+        } else if (data.type == "cursorShape") {
+            this.lastCursorShape = data.shape
+            this.applyCursorShape()
         } else if (data.type == "streamEnded") {
+            this.lastCursorShape = null
+            this.applyCursorShape()
             if (data.graceful) {
                 await showMessage(data.message ?? "The stream was gracefully closed!")
 
@@ -436,6 +444,40 @@ class ViewerApp implements Component {
 
         this.stream.getInput().setConfig(this.inputConfig)
         this.renderLocalTouchCursor()
+        this.applyCursorShape()
+    }
+
+    private applyCursorShape() {
+        const targets: Array<HTMLElement | null> = [
+            this.div,
+            document.getElementById("input"),
+            document.body.querySelector<HTMLElement>(".video-stream"),
+        ]
+
+        if (!this.hideHostCursorEnabled || this.inputConfig.mouseMode !== "follow" || document.pointerLockElement != null || !this.lastCursorShape) {
+            for (const el of targets) {
+                if (el) {
+                    el.style.cursor = ""
+                }
+            }
+            return
+        }
+
+        const shape = this.lastCursorShape
+        let cursorValue = "default"
+        if (!shape.visible) {
+            cursorValue = "none"
+        } else if (shape.png_base64) {
+            cursorValue = `url("data:image/png;base64,${shape.png_base64}") ${shape.hotspot_x} ${shape.hotspot_y}, auto`
+        } else if (shape.css) {
+            cursorValue = shape.css
+        }
+
+        for (const el of targets) {
+            if (el) {
+                el.style.cursor = cursorValue
+            }
+        }
     }
 
     // Keyboard
@@ -800,6 +842,7 @@ class ViewerApp implements Component {
             this.inputConfig.mouseMode = this.previousMouseMode
             this.setInputConfig(this.inputConfig)
         }
+        this.applyCursorShape()
     }
 
     // -- Fully immersed Fullscreen -> Fullscreen API + Pointer Lock

@@ -27,6 +27,7 @@ const trueDefaultSettings: Settings =
     "mouseScrollMode": "highres",
     // possible values: "relative", "follow", "pointAndDrag"
     "mouseMode": "follow",
+    "hideHostCursor": false,
     // possible values: "touch", "mouseRelative", "localCursor", "pointAndDrag"
     "touchMode": "mouseRelative",
     "localCursorSensitivity": 1,

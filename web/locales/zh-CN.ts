@@ -2,7 +2,7 @@ import type { Translations } from "./en"
 
 export const zhCN: Translations = {
     index: {
-        appTitle: "Moonlight 网页版",
+        appTitle: "LiveScreen",
         back: "返回",
         reload: "刷新",
         addHostUnreachable: (address: string) => `主机 "${address}" 无法访问`,
@@ -69,6 +69,7 @@ export const zhCN: Translations = {
         mouse: "鼠标",
         scrollMode: "滚动模式",
         startupMouseMode: "串流启动后鼠标模式",
+        hideHostCursor: "零延迟本地光标（隐藏主机光标 — 仅跟随模式）",
         startupTouchMode: "串流启动后触摸模式",
         localCursorSensitivity: "本地光标灵敏度",
         highRes: "高精度",
@@ -97,6 +98,15 @@ export const zhCN: Translations = {
         address: "地址",
         port: "端口",
     },
+    changePassword: {
+        button: "修改密码",
+        header: "修改账户密码",
+        newPassword: "新密码",
+        confirmPassword: "确认新密码",
+        mismatch: "两次输入的密码不一致！",
+        success: "密码已更新！如果此电脑使用 MoonlightAgent，请重新运行安装程序更新保存的密码。",
+        failed: "修改密码失败！",
+    },
     admin: {
         rootNotFound: "找不到根元素",
         unauthorized: "你没有权限访问此页面！",
@@ -112,7 +122,7 @@ export const zhCN: Translations = {
         role: "角色",
         name: "名称",
         defaultPassword: "默认密码",
-        moonlightClientId: "Moonlight 客户端 ID",
+        moonlightClientId: "LiveScreen 客户端 ID",
         pleaseSelectRole: "请选择角色！",
         roleExists: (name: string) => `已存在名为 "${name}" 的角色！`,
         userExists: (name: string) => `已存在名为 "${name}" 的用户！`,

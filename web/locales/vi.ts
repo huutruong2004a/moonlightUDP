@@ -2,7 +2,7 @@ import type { Translations } from "./en"
 
 export const vi: Translations = {
     index: {
-        appTitle: "Moonlight Web",
+        appTitle: "LiveScreen",
         back: "Quay lại",
         reload: "Tải lại",
         addHostUnreachable: (address: string) => `Không thể kết nối tới máy chủ "${address}"`,
@@ -69,6 +69,7 @@ export const vi: Translations = {
         mouse: "Chuột & Cảm ứng",
         scrollMode: "Chế độ cuộn chuột",
         startupMouseMode: "Chế độ chuột khi bắt đầu",
+        hideHostCursor: "Chuột mượt 0ms (ẩn chuột máy chủ — chỉ chế độ Follow)",
         startupTouchMode: "Chế độ cảm ứng khi bắt đầu",
         localCursorSensitivity: "Độ nhạy con trỏ cục bộ",
         highRes: "Độ phân giải cao",
@@ -97,6 +98,15 @@ export const vi: Translations = {
         address: "Địa chỉ IP / Tên miền",
         port: "Cổng",
     },
+    changePassword: {
+        button: "Đổi mật khẩu",
+        header: "Đổi mật khẩu tài khoản",
+        newPassword: "Mật khẩu mới",
+        confirmPassword: "Nhập lại mật khẩu mới",
+        mismatch: "Mật khẩu nhập lại không khớp!",
+        success: "Đổi mật khẩu thành công! Nếu máy tính đang dùng MoonlightAgent, hãy chạy lại file cài đặt để cập nhật mật khẩu mới.",
+        failed: "Không thể đổi mật khẩu!",
+    },
     admin: {
         rootNotFound: "Không tìm thấy phần tử gốc (#root)",
         unauthorized: "Bạn không có quyền xem trang quản trị này!",
@@ -115,7 +125,7 @@ export const vi: Translations = {
         role: "Vai trò",
         name: "Tên",
         defaultPassword: "Mật khẩu mặc định",
-        moonlightClientId: "Mã Client Moonlight",
+        moonlightClientId: "Mã Client LiveScreen",
         pleaseSelectRole: "Vui lòng chọn một vai trò!",
         roleExists: (name: string) => `Vai trò "${name}" đã tồn tại!`,
         userExists: (name: string) => `Người dùng "${name}" đã tồn tại!`,

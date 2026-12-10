@@ -172,7 +172,7 @@ impl Host {
                 let Some(live_agent) = app.agent_registry.get(owner_id, machine_id).await else {
                     return Err(AppError::Moonlight(MoonlightError::ConnectionFailed));
                 };
-                ("127.0.0.1".to_string(), live_agent.local_http_port)
+                (live_agent.local_addr.clone(), live_agent.local_http_port)
             } else {
                 (host_data.address.clone(), host_data.http_port)
             };

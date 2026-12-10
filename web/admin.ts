@@ -126,8 +126,19 @@ class AdminApp implements Component {
         // Top Line
         this.topLine.classList.add("top-line")
 
-        this.moonlightTextElement.innerHTML =
-            'Moonlight Web <span style="color:red; text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000; -webkit-text-stroke: 2px #000">Admin</span>'
+        const brandLockup = document.createElement("span")
+        brandLockup.className = "brand-lockup"
+        const brandLogo = document.createElement("img")
+        brandLogo.src = "livescreen.svg"
+        brandLogo.className = "brand-logo"
+        brandLogo.alt = "LiveScreen"
+        const brandTitle = document.createElement("span")
+        brandTitle.textContent = "LiveScreen"
+        const adminBadge = document.createElement("span")
+        adminBadge.className = "brand-badge-admin"
+        adminBadge.textContent = "Admin"
+        brandLockup.append(brandLogo, brandTitle, adminBadge)
+        this.moonlightTextElement.replaceChildren(brandLockup)
 
         this.topLine.appendChild(this.moonlightTextElement)
 

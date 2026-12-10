@@ -1,6 +1,7 @@
 import "./polyfill/index"
-import { Api, getApi, apiPostHost, FetchError, apiLogout, apiGetUser, tryLogin, apiGetHost, apiGetRole, apiPatchRole } from "./api"
+import { Api, getApi, apiPostHost, FetchError, apiLogout, apiGetUser, apiPatchUser, tryLogin, apiGetHost, apiGetRole, apiPatchRole } from "./api"
 import { AddHostModal } from "./component/host/add_modal"
+import { ChangePasswordModal } from "./component/user/change_password_modal"
 import { HostList } from "./component/host/list"
 import { Component, ComponentEvent } from "./component/index"
 import { showNotification } from "./component/notification"
@@ -90,6 +91,7 @@ class MainApp implements Component {
     private logoutButton = document.createElement("button")
     // This is for the default user
     private loginButton = document.createElement("button")
+    private changePasswordButton = document.createElement("button")
     private adminButton = document.createElement("button")
 
     // Actions
@@ -115,7 +117,16 @@ class MainApp implements Component {
         // Top Line
         this.topLine.classList.add("top-line")
 
-        this.moonlightTextElement.innerHTML = I.index.appTitle
+        const brandLockup = document.createElement("span")
+        brandLockup.className = "brand-lockup"
+        const brandLogo = document.createElement("img")
+        brandLogo.src = "livescreen.svg"
+        brandLogo.className = "brand-logo"
+        brandLogo.alt = I.index.appTitle
+        const brandTitle = document.createElement("span")
+        brandTitle.textContent = I.index.appTitle
+        brandLockup.append(brandLogo, brandTitle)
+        this.moonlightTextElement.replaceChildren(brandLockup)
         this.topLine.appendChild(this.moonlightTextElement)
 
         this.topLine.appendChild(this.topLineActions)
@@ -139,6 +150,11 @@ class MainApp implements Component {
             window.location.href = buildUrl("/admin.html")
         })
         this.adminButton.classList.add("admin-button")
+
+        this.changePasswordButton.textContent = I.changePassword.button
+        this.changePasswordButton.title = I.changePassword.button
+        this.changePasswordButton.classList.add("change-password-button")
+        this.changePasswordButton.addEventListener("click", this.onChangePassword.bind(this))
 
         // Actions
         this.actionElement.classList.add("actions-list")
@@ -316,6 +332,29 @@ class MainApp implements Component {
         }
     }
 
+    private async onChangePassword() {
+        if (!this.user || this.user.is_default_user) {
+            return
+        }
+
+        const result = await showModal(new ChangePasswordModal())
+        if (!result) {
+            return
+        }
+
+        try {
+            await apiPatchUser(this.api, {
+                id: this.user.id,
+                password: result.password,
+                role_id: null,
+                client_unique_id: null,
+            })
+            await showMessage(I.changePassword.success)
+        } catch {
+            showNotification(I.changePassword.failed, "error")
+        }
+    }
+
     private setCurrentDisplay(display: "hosts",
         extraInfo?: null,
         pushIntoHistory?: boolean
@@ -441,6 +480,9 @@ class MainApp implements Component {
         if (this.topLineActions.contains(this.loginButton)) {
             this.topLineActions.removeChild(this.loginButton)
         }
+        if (this.topLineActions.contains(this.changePasswordButton)) {
+            this.topLineActions.removeChild(this.changePasswordButton)
+        }
         if (this.topLineActions.contains(this.adminButton)) {
             this.topLineActions.removeChild(this.adminButton)
         }
@@ -449,6 +491,7 @@ class MainApp implements Component {
             this.topLineActions.appendChild(this.loginButton)
         } else {
             this.topLineActions.appendChild(this.logoutButton)
+            this.topLineActions.appendChild(this.changePasswordButton)
         }
 
         if (this.user.role == "Admin") {

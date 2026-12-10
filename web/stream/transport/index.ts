@@ -32,7 +32,8 @@ export type TransportOptions = {
     preferredCodecs?: VideoFormats,
     preferredAudio?: number,
     hostId: number,
-    microphone: boolean
+    microphone: boolean,
+    hideHostCursor?: boolean,
 }
 
 export type TransportConnectData = {

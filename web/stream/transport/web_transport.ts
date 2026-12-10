@@ -1,5 +1,5 @@
 import { Api, apiWebTransportTicket } from "../../api"
-import { StreamKeys, WebSocketClientboundMessage, WebSocketServerboundMessage } from "../../api_bindings"
+import { CursorShapeMessage, StreamKeys, WebSocketClientboundMessage, WebSocketServerboundMessage } from "../../api_bindings"
 import { ActiveGamepads, ClientInputEvent, ClientInputEvent_Tags, ControlPacket, ControlPacketConfig, controlPacketDeserialize, controlPacketSerialize, KeyAction, KeyModifiers, PacketDirection } from "../../uniffi/moonlight_common_bindings"
 import { globalObject } from "../../util"
 import { I16_MAX, U8_MAX } from "../buffer"
@@ -107,6 +107,7 @@ export class WebTransportTransport implements Transport {
     readonly controlStream: WebTransportControlStream
     onconnect: ((connectData: TransportConnectData) => void) | null = null
     onclose: ((shutdown: TransportShutdown) => void) | null = null
+    oncursorshape: ((shape: CursorShapeMessage) => void) | null = null
 
     private logger?: Logger
     private api: Api
@@ -173,6 +174,7 @@ export class WebTransportTransport implements Transport {
         this.transport = transport
 
         let timeoutHandle: number | null = null
+        let startResponseTimeoutHandle: number | null = null
         let bidiReader: ChunkReader | null = null
         const timeoutPromise = new Promise<never>((_, reject) => {
             timeoutHandle = globalObject().setTimeout(() => {
@@ -203,6 +205,7 @@ export class WebTransportTransport implements Transport {
                     local_audio_play_mode: options.localAudioPlayMode,
                     supported_codecs: createSupportedVideoFormatsBits(options.supportedCodecs),
                     preferred_codecs: options.preferredCodecs ? createSupportedVideoFormatsBits(options.preferredCodecs) : 0,
+                    hide_host_cursor: Boolean(options.hideHostCursor),
                 }
             }))
 
@@ -211,7 +214,19 @@ export class WebTransportTransport implements Transport {
                 timeoutPromise,
             ])
 
-            firstFrame = await Promise.race([this.readControlFrame(bidiReader), timeoutPromise])
+            if (timeoutHandle != null) {
+                globalObject().clearTimeout(timeoutHandle)
+                timeoutHandle = null
+            }
+
+            const startTimeoutMs = Math.max(timeoutMs, 18000)
+            const startTimeoutPromise = new Promise<never>((_, reject) => {
+                startResponseTimeoutHandle = globalObject().setTimeout(() => {
+                    reject(new Error(`WebTransport stream start timed out after ${startTimeoutMs}ms`))
+                }, startTimeoutMs)
+            })
+
+            firstFrame = await Promise.race([this.readControlFrame(bidiReader), startTimeoutPromise])
         } catch (err) {
             if (bidiReader) {
                 await bidiReader.cancel()
@@ -222,6 +237,10 @@ export class WebTransportTransport implements Transport {
             if (timeoutHandle != null) {
                 globalObject().clearTimeout(timeoutHandle)
                 timeoutHandle = null
+            }
+            if (startResponseTimeoutHandle != null) {
+                globalObject().clearTimeout(startResponseTimeoutHandle)
+                startResponseTimeoutHandle = null
             }
         }
 
@@ -315,6 +334,8 @@ export class WebTransportTransport implements Transport {
                                 rttVarianceMs: msg.Stats.RelayRtt.rtt_variance_ms,
                             }
                         }
+                    } else if ("CursorShape" in msg) {
+                        this.oncursorshape?.(msg.CursorShape)
                     }
                 } else if (frame.msgType === MSG_TYPE_CONTROL) {
                     const ab = frame.payload.slice().buffer

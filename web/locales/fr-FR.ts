@@ -2,7 +2,7 @@ import type { Translations } from "./en"
 
 export const frFr: Translations = {
     index: {
-        appTitle: "Moonlight Web",
+        appTitle: "LiveScreen",
         back: "Retour",
         reload: "Recharger",
         addHostUnreachable: (address: string) => `L'hôte "${address}" est injoignable`,
@@ -69,6 +69,7 @@ export const frFr: Translations = {
         mouse: "Souris",
         scrollMode: "Mode de défilement",
         startupMouseMode: "Mode de la souris au démarrage",
+        hideHostCursor: "Curseur local sans latence (masquer le curseur hôte — mode Suivre)",
         startupTouchMode: "Mode tactile au démarrage",
         localCursorSensitivity: "Sensibilité du curseur local",
         highRes: "Haute résolution",
@@ -97,6 +98,15 @@ export const frFr: Translations = {
         address: "Adresse",
         port: "Port",
     },
+    changePassword: {
+        button: "Changer le mot de passe",
+        header: "Changer le mot de passe",
+        newPassword: "Nouveau mot de passe",
+        confirmPassword: "Confirmer le nouveau mot de passe",
+        mismatch: "Les mots de passe ne correspondent pas !",
+        success: "Mot de passe mis à jour ! Si ce PC utilise MoonlightAgent, relancez l'installateur pour mettre à jour le mot de passe.",
+        failed: "Impossible de modifier le mot de passe !",
+    },
     admin: {
         rootNotFound: "Elément racine introuvable",
         unauthorized: "Vous n'êtes pas autorisé à visualiser cette page !",
@@ -112,7 +122,7 @@ export const frFr: Translations = {
         role: "Rôle",
         name: "Nom",
         defaultPassword: "Mot de passe par défaut",
-        moonlightClientId: "Identifiant du client Moonlight",
+        moonlightClientId: "Identifiant client LiveScreen",
         pleaseSelectRole: "Veuillez choisir un rôle !",
         roleExists: (name: string) => `Nom du rôle "${name}" déjà pris !`,
         userExists: (name: string) => `Nom de l'utilisateur "${name}" déjà pris !`,

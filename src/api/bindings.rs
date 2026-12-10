@@ -453,6 +453,18 @@ pub struct WebSocketStreamRequest {
     pub local_audio_play_mode: bool,
     pub supported_codecs: u32,
     pub preferred_codecs: u32,
+    #[serde(default)]
+    pub hide_host_cursor: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, TS, Clone, PartialEq, Eq)]
+#[ts(export, export_to = EXPORT_PATH)]
+pub struct CursorShapeMessage {
+    pub css: Option<String>,
+    pub png_base64: Option<String>,
+    pub hotspot_x: u16,
+    pub hotspot_y: u16,
+    pub visible: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, TS, Clone)]
@@ -469,6 +481,7 @@ pub struct WebTransportTicketResponse {
 pub enum WebSocketClientboundMessage {
     Response(WebSocketStreamResponse),
     Stats(StreamStatsClientboundMessage),
+    CursorShape(CursorShapeMessage),
 }
 #[derive(Serialize, Deserialize, Debug, TS)]
 #[ts(export, export_to = EXPORT_PATH)]

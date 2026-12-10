@@ -47,6 +47,8 @@ pub struct AgentStartStreamRequest {
     pub client_private_key_pem: String,
     pub client_certificate_pem: String,
     pub server_certificate_pem: String,
+    #[serde(default)]
+    pub hide_host_cursor: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

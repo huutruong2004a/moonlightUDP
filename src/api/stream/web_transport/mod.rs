@@ -342,7 +342,7 @@ pub async fn spawn_webtransport_server(
             tokio::spawn(async move {
                 let _permit = permit;
                 if let Err(err) = handle_incoming_session(app, wt_state, incoming).await {
-                    debug!(error = %err, "webtransport session ended");
+                    warn!(error = %err, "webtransport session ended with error");
                 }
             });
         }
@@ -477,6 +477,11 @@ async fn handle_agent_session(
     {
         Ok(u) => u,
         Err(_) => {
+            warn!(
+                username = %hello.username,
+                machine = %hello.machine_name,
+                "agent authentication failed"
+            );
             let resp = AgentHelloResponse {
                 ok: false,
                 host_id: None,
@@ -502,13 +507,14 @@ async fn handle_agent_session(
         .await?;
 
     let cancel = Arc::new(Notify::new());
-    let (local_http_port, local_https_port) =
-        spawn_agent_tcp_proxies(conn.clone(), cancel.clone()).await?;
+    let (local_addr, local_http_port, local_https_port) =
+        spawn_agent_tcp_proxies(conn.clone(), cancel.clone(), hello.apollo_https_port).await?;
 
     let live_agent = Arc::new(LiveAgent::new(
         user.id(),
         host_id,
         machine_id.clone(),
+        local_addr.clone(),
         local_http_port,
         local_https_port,
         conn.clone(),
@@ -532,6 +538,7 @@ async fn handle_agent_session(
         user = %user.id(),
         host_id = host_id.0,
         machine_id = %machine_id,
+        local_addr = %local_addr,
         local_http_port,
         local_https_port,
         "agent connected"
@@ -712,6 +719,7 @@ async fn run_agent_browser_stream(
         client_private_key_pem: pair_info.client_private_key.to_string(),
         client_certificate_pem: pair_info.client_certificate.to_string(),
         server_certificate_pem: pair_info.server_certificate.to_string(),
+        hide_host_cursor: stream_request.hide_host_cursor,
     };
 
     let (mut agent_send, mut agent_recv) =
@@ -771,6 +779,12 @@ async fn run_agent_browser_stream(
         let frame = encode_wt_control_frame(MSG_TYPE_JSON, &response_bytes)
             .ok_or_else(|| anyhow::anyhow!("response control frame exceeded u32 limit"))?;
         ctrl_send.write_all(&frame).await?;
+        info!(
+            session_id,
+            machine_id = %live_agent.machine_id,
+            app_id = stream_request.app_id,
+            "agent browser stream relay started"
+        );
         Ok::<(), anyhow::Error>(())
     }
     .await
@@ -800,12 +814,18 @@ async fn run_agent_browser_stream(
         }
     };
 
-    select! {
-        _ = b2a => {},
-        _ = a2b => {},
-        _ = dgram_relay => {},
-    }
+    let reason = select! {
+        _ = b2a => "browser_ctrl_eof",
+        _ = a2b => "agent_ctrl_eof",
+        _ = dgram_relay => "browser_dgram_closed",
+    };
 
+    info!(
+        session_id,
+        machine_id = %live_agent.machine_id,
+        reason,
+        "agent browser stream relay ended"
+    );
     live_agent.set_active_relay(None);
     conn.close(VarInt::from_u32(0), b"stream closed");
     Ok(())

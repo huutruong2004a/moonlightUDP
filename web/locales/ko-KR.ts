@@ -2,7 +2,7 @@ import type { Translations } from "./en"
 
 export const koKR: Translations = {
     index: {
-        appTitle: "Moonlight Web",
+        appTitle: "LiveScreen",
         back: "뒤로",
         reload: "새로고침",
         addHostUnreachable: (address: string) => `호스트 "${address}"에 연결할 수 없습니다.`,
@@ -69,6 +69,7 @@ export const koKR: Translations = {
         mouse: "마우스",
         scrollMode: "스크롤 모드",
         startupMouseMode: "스트리밍 시작 시 마우스 모드",
+        hideHostCursor: "지연 없는 로컬 커서 (호스트 커서 숨김 — 트래킹 모드)",
         startupTouchMode: "스트리밍 시작 시 터치 모드",
         localCursorSensitivity: "로컬 커서 감도",
         highRes: "고해상도",
@@ -97,6 +98,15 @@ export const koKR: Translations = {
         address: "주소",
         port: "포트",
     },
+    changePassword: {
+        button: "비밀번호 변경",
+        header: "계정 비밀번호 변경",
+        newPassword: "새 비밀번호",
+        confirmPassword: "새 비밀번호 확인",
+        mismatch: "비밀번호가 일치하지 않습니다!",
+        success: "비밀번호가 변경되었습니다! 이 PC에서 MoonlightAgent를 사용 중이면 설치 프로그램을 다시 실행해 새 비밀번호를 적용하세요.",
+        failed: "비밀번호를 변경하지 못했습니다!",
+    },
     admin: {
         rootNotFound: "루트 요소를 찾을 수 없습니다.",
         unauthorized: "이 페이지를 볼 권한이 없습니다!",
@@ -112,7 +122,7 @@ export const koKR: Translations = {
         role: "역할",
         name: "이름",
         defaultPassword: "기본 비밀번호",
-        moonlightClientId: "Moonlight 클라이언트 ID",
+        moonlightClientId: "LiveScreen 클라이언트 ID",
         pleaseSelectRole: "역할을 선택해 주세요!",
         roleExists: (name: string) => `"${name}" 이름의 역할이 이미 존재합니다!`,
         userExists: (name: string) => `"${name}" 이름의 사용자가 이미 존재합니다!`,
